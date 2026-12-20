@@ -1,0 +1,100 @@
+<p align="center"><img src="docs/banner.png" alt="A.S.D Excel" width="760"></p>
+
+# A.S.D Excel
+
+A Windows spreadsheet with a familiar ribbon layout, Microsoft Excel (.xlsx) and CSV support, 180+ formulas, charts, filters, conditional formatting, templates, printing and a built-in AI data assistant. It's the companion to [A.S.D Wordprocessing](https://github.com/alastairstewartduncan/asdwordprocessing) and shares its look, settings and AI providers.
+
+## Features
+
+**Sheets and editing**
+- Ribbon with Home, Insert, Page Layout, Formulas, Data, Review, View and AI tabs, a quick access toolbar, a File backstage, sheet tabs and a status bar with Sum, Average and Count of the selection.
+- Fast grid for up to 1,048,576 rows × 16,384 columns: type straight into cells, F2 to edit, Enter/Tab to move, Ctrl+arrows to jump, Shift to extend, Ctrl+click for several ranges.
+- Formula bar and Name Box, function autocomplete with argument hints, click or arrow to point at references, F4 to cycle `$`.
+- Fill handle (series of numbers, dates, weekdays, months, "Item 1"…), Fill Down/Right, Fill Series, AutoSum.
+- Copy, cut and paste within the app and with Excel, Word and the web (values, formulas, formats, transpose, column widths).
+- Insert/delete rows, columns and cells, resize and AutoFit, hide/unhide, merge & centre, freeze panes, zoom.
+- Multiple sheets: add, rename, duplicate, colour, drag to reorder, cross-sheet formulas (`=Sheet2!B4`).
+- Undo and redo for everything (Ctrl+Z / Ctrl+Y).
+
+**Formulas** — maths, statistics, logic, text, dates and times, lookups (XLOOKUP, VLOOKUP, INDEX/MATCH, FILTER, SORT, UNIQUE…), information and finance (PMT, NPV, IRR…), with dynamic arrays, defined names and the Excel error values. Insert Function (Shift+F3) lists them all with help.
+
+**Formatting** — fonts from your PC, sizes, bold/italic/underline/strike, font and fill colours, borders, alignment, wrap, indent, number formats (currency in £ by default, accounting, dates in UK format, percentages, fractions, custom codes), Format Cells (Ctrl+1), Format Painter, cell styles, Format as Table and conditional formatting (highlight rules, top/bottom, data bars, colour scales).
+
+**Data** — sort (with several levels), AutoFilter drop-downs with search, remove duplicates, text to columns, find & replace (with wildcards, across the workbook), Go To Special, notes and links.
+
+**Charts** — column, bar, line, area, pie, doughnut and scatter charts from your data. Move, resize and edit them; they're saved in the workbook, printed and exported to PDF.
+
+**Files**
+- Open: Excel workbooks (.xlsx, .xlsm), CSV and tab-separated text (any encoding Excel uses). Drag a file onto the window to open it.
+- Save and export: Excel (.xlsx), CSV, tab-separated text, web page (.html) and PDF.
+- Excel files keep values, formulas, styles, number formats, merges, column widths, row heights, frozen panes, conditional formatting, filters, notes, links, defined names, page setup and tab colours.
+- Print with page size, orientation, margins, print area, fit to page width, gridlines, headings, headers and footers, and a live preview.
+
+**AI assistant** (Ctrl+Shift+A)
+- Write a formula from a description, explain (and fix) the formula in a cell, analyse data or pull out key insights, clean up messy data, suggest and insert a chart, and create whole tables from a prompt. Results go straight into the sheet with one click.
+- The same choice of AI services as A.S.D Wordprocessing: Claude, OpenAI, Google Gemini and Gemma, OpenRouter (many free models), Groq, Mistral, DeepSeek, xAI, any OpenAI-compatible service, or fully offline with [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai). Keys are stored encrypted with Windows data protection.
+
+**Templates** — monthly budget (with chart), invoice with VAT, expenses tracker, to-do list, loan calculator with repayment schedule and weekly timesheet.
+
+**Safety and speed** — AutoSave (for workbooks saved as .xlsx), crash recovery and version history (a snapshot on every save, last 50 kept), command palette (Ctrl+Shift+P), dark mode, full screen, automatic updates.
+
+## Install
+
+Download the latest installer (`ASD-Excel-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
+
+## Set up the AI assistant
+
+Open **AI ▸ AI Settings** (or click the provider name at the top of the AI pane) and pick a provider.
+
+| Free options | How |
+|---|---|
+| Google Gemini and Gemma | Free key from [Google AI Studio](https://aistudio.google.com/apikey), no card needed. |
+| OpenRouter | Free account and key from [openrouter.ai](https://openrouter.ai/keys). Tick **Free models only** and press **Load models**. |
+| Groq, Mistral | Free tiers; get a key from their consoles. |
+| Ollama | Install [Ollama](https://ollama.com), then choose a model under **Download a free model**. Runs offline. |
+| LM Studio | Load a model and start the local server, then press **Load models**. Runs offline. |
+
+Paid: Claude ([console.anthropic.com](https://console.anthropic.com)), OpenAI ([platform.openai.com](https://platform.openai.com/api-keys)), DeepSeek, xAI. Press **Load models** to see every model your key can use, or type any model name.
+
+The AI sees the selected cells (or the table around the active cell, up to 250 rows) only when you ask it something.
+
+## Updates
+
+The installed app checks GitHub releases when it starts and every few hours, downloads new versions in the background and offers **Restart to update**. You can also use **View ▸ Check for Updates**. The portable app tells you when a new version is out and links to the download.
+
+## Develop
+
+Requires Node.js 22+.
+
+```bash
+npm install
+npm run dev          # build and launch the app
+npm test             # unit tests (formula engine, number formats, xlsx/csv round trips)
+npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
+npm run dist         # build the Windows installer into release/ (run on Windows)
+```
+
+To publish a new version, bump `version` in `package.json`, then create a release on GitHub (Releases ▸ Draft a new release, with a new tag such as `v0.2.0`). The workflow builds the installer and portable app and attaches them to the release.
+
+Project layout:
+
+| Path | What's there |
+| --- | --- |
+| `src/main` | Electron main process: window, file dialogs, printing/PDF, settings, AI calls, updates |
+| `src/preload` | The safe bridge between the page and the main process |
+| `src/renderer/engine` | The spreadsheet engine: addresses, formula parser and evaluator, functions, number formats, workbook model with undo |
+| `src/renderer/grid` | The canvas grid, selection and the cell editor / formula bar |
+| `src/renderer/io` | Excel (.xlsx) reading and writing, CSV/TSV and HTML |
+| `src/renderer/features` | Charts, filters, conditional formatting, templates, updates |
+| `src/renderer/ui`, `panels` | Ribbon, backstage, sheet tabs, command palette, AI pane |
+| `test` | Unit tests and the end-to-end smoke test |
+
+## Known limitations
+
+- Old `.xls` files (Excel 97–2003) need saving as `.xlsx` in Excel first.
+- Pivot tables, macros (VBA), data validation drop-downs and sparklines aren't supported yet. Workbooks that contain them still open, but those parts are not kept when saved.
+- Charts made in Excel aren't read in; charts made in A.S.D Excel are saved in the workbook and come back when you open it here.
+
+Excel is a trademark of Microsoft Corporation. This project is not affiliated with Microsoft.
