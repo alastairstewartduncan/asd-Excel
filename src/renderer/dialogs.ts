@@ -4,10 +4,12 @@ import { PROVIDERS, providerById, type ModelInfo } from "../shared/providers";
 import type { PaperSize } from "../shared/types";
 import { MAX_COLS, MAX_ROWS, addr, colName, normRange, parseRange, quoteSheet, rangeAddr, type Range } from "./engine/address";
 import { FORMAT_PRESETS, accountingFormat, currencyFormat, formatValue } from "./engine/format";
-import { CATEGORIES, FUNCTION_NAMES, HELP } from "./engine/functions";
+import { CATEGORIES, FUNCTION_NAMES, HELP } from "./engine/library";
+import { parseFormula } from "./engine/parser";
 import { isErr } from "./engine/values";
 import { uid, type CellStyle, type CondRule, type SheetPrint } from "./engine/workbook";
 import { CF_PRESETS } from "./features/condformat";
+import { ICON_SETS, iconSvg } from "./features/icons";
 import { TEMPLATES, type Template } from "./features/templates";
 import { S, curRange } from "./state";
 import * as ops from "./ops";
@@ -43,34 +45,8 @@ export function pasteSpecialMenu(anchor?: HTMLElement) {
   ]);
 }
 
-/** Moves the cells of a block (and everything beyond it) to make or close a gap. */
 function shiftCells(r: Range, dir: "down" | "right" | "up" | "left") {
-  const sh = sheet();
-  const wb = S.wb;
-  const used = wb.used(sh);
-  ops.tx(dir === "down" || dir === "right" ? "Insert Cells" : "Delete Cells", () => {
-    if (dir === "down" || dir === "up") {
-      const n = r.r2 - r.r1 + 1;
-      for (let c = r.c1; c <= r.c2; c++) {
-        if (dir === "down") {
-          for (let row = used.rows - 1; row >= r.r1; row--) wb.setCell(sh, row + n, c, wb.getCell(sh, row, c));
-          for (let row = r.r1; row <= r.r2; row++) wb.setCell(sh, row, c, undefined);
-        } else {
-          for (let row = r.r1; row < used.rows; row++) wb.setCell(sh, row, c, wb.getCell(sh, row + n, c));
-        }
-      }
-    } else {
-      const n = r.c2 - r.c1 + 1;
-      for (let row = r.r1; row <= r.r2; row++) {
-        if (dir === "right") {
-          for (let c = used.cols - 1; c >= r.c1; c--) wb.setCell(sh, row, c + n, wb.getCell(sh, row, c));
-          for (let c = r.c1; c <= r.c2; c++) wb.setCell(sh, row, c, undefined);
-        } else {
-          for (let c = r.c1; c < used.cols; c++) wb.setCell(sh, row, c, wb.getCell(sh, row, c + n));
-        }
-      }
-    }
-  });
+  ops.tx(dir === "down" || dir === "right" ? "Insert Cells" : "Delete Cells", () => S.wb.shiftBlock(sheet(), r, dir));
 }
 
 export function insertDeleteMenu(kind: "insert" | "delete") {
@@ -857,6 +833,32 @@ function ruleDialog(title: string, label: string, kind: "gt" | "lt" | "between" 
   });
 }
 
+/** Formats whole rows (or any cells) where a formula is true. */
+function formulaRuleDialog() {
+  const r = ops.selectedRanges()[0];
+  const first = addr(r.r1, r.c1);
+  const input = h("input", { class: "input", placeholder: `=$${colName(r.c1)}${r.r1 + 1}>100`, spellcheck: false }) as HTMLInputElement;
+  const style = h("select", { class: "input" }, ...CF_PRESETS.map((p, i) => h("option", { value: String(i) }, p.label))) as HTMLSelectElement;
+  openDialog("New Rule With a Formula", [
+    h("p", {}, `Format the cells in ${rangeAddr(r)} where this formula is true. Write it for ${first}, the first cell; it moves along for the others.`),
+    field("Formula", input), field("with", style),
+    h("p", { class: "muted small" }, `To colour a whole row by the value in one column, keep that column fixed with $, for example =$${colName(r.c2)}${r.r1 + 1}="Late".`),
+  ], [{ label: "Cancel", value: "cancel" }, { label: "OK", value: "ok", primary: true }], {
+    width: 460,
+    onButton: (v) => {
+      if (v !== "ok") return;
+      const f = input.value.trim().replace(/^=/, "");
+      try {
+        parseFormula(f);
+      } catch (e) {
+        toast(e instanceof Error ? e.message : "That formula can't be read.");
+        return false;
+      }
+      addRule({ type: "formula", formula: f, style: CF_PRESETS[+style.value].style } as never);
+    },
+  });
+}
+
 export function condFormatMenu(anchor?: HTMLElement) {
   const at = anchor ?? document.querySelector<HTMLElement>('[data-cmd="data.condFormat"]') ?? document.body;
   const sub = (items: Parameters<typeof popupMenu>[1]) => () => setTimeout(() => popupMenu(at, items), 0);
@@ -886,7 +888,17 @@ export function condFormatMenu(anchor?: HTMLElement) {
       { label: "White – red", run: () => addRule({ type: "colorScale", colors: ["#ffffff", "#f8696b"] } as never) },
       { label: "Blue – white – red", run: () => addRule({ type: "colorScale", colors: ["#5a8ac6", "#ffffff", "#f8696b"] } as never) },
     ]) },
+    { label: "Icon sets ▸", icon: "TrafficCone", run: sub([
+      ...ICON_SETS.map((x) => {
+        const b = h("button", { class: "popup-item", role: "menuitem", onclick: () => { closePopups(); addRule({ type: "icons", set: x.set } as never); } }, h("span", { class: "icon-row" }), h("span", { class: "popup-label" }, x.label));
+        b.firstElementChild!.innerHTML = Array.from({ length: x.count }, (_, i) => iconSvg({ set: x.set, index: x.count - 1 - i }, 14)).join("");
+        return b;
+      }),
+      "sep",
+      { label: "3 traffic lights, lowest is best", run: () => addRule({ type: "icons", set: "3TrafficLights1", reverse: true } as never) },
+    ]) },
     "sep",
+    { label: "New rule with a formula…", icon: "SquareFunction", run: () => formulaRuleDialog() },
     { label: "Clear rules from selected cells", icon: "Eraser", run: () => clearCondFormats(true) },
     { label: "Clear rules from entire sheet", icon: "Eraser", run: () => clearCondFormats(false) },
     { label: "Manage rules…", icon: "ListChecks", run: () => manageRules() },
@@ -909,6 +921,8 @@ function describeRule(r: CondRule): string {
     case "top": case "bottom": return `${r.type === "top" ? "Top" : "Bottom"} ${r.n}${r.percent ? "%" : ""}`;
     case "dataBar": return "Data bar";
     case "colorScale": return `${r.colors.length}-colour scale`;
+    case "formula": return `Formula: =${r.formula}`;
+    case "icons": return `Icons: ${ICON_SETS.find((x) => x.set === r.set)?.label ?? r.set}${r.reverse ? " (reversed)" : ""}`;
     default: return ({ aboveAvg: "Above average", belowAvg: "Below average", duplicate: "Duplicate values", unique: "Unique values", blank: "Blank cells", error: "Errors" } as Record<string, string>)[r.type];
   }
 }
@@ -921,7 +935,8 @@ function manageRules() {
     if (!rules.length) list.append(h("p", { class: "muted" }, "This sheet has no conditional formatting rules."));
     rules.forEach((r, i) => {
       const s = "style" in r ? r.style : undefined;
-      const sw = h("span", { class: "rule-swatch", style: r.type === "dataBar" ? `background:linear-gradient(90deg,${r.color} 60%,transparent 60%)` : r.type === "colorScale" ? `background:linear-gradient(90deg,${r.colors.join(",")})` : `background:${s?.fill ?? "transparent"};color:${s?.color ?? "inherit"};font-weight:${s?.bold ? 700 : 400}` }, "Abc");
+      const sw = r.type === "icons" ? h("span", { class: "rule-swatch" }) : h("span", { class: "rule-swatch", style: r.type === "dataBar" ? `background:linear-gradient(90deg,${r.color} 60%,transparent 60%)` : r.type === "colorScale" ? `background:linear-gradient(90deg,${r.colors.join(",")})` : `background:${s?.fill ?? "transparent"};color:${s?.color ?? "inherit"};font-weight:${s?.bold ? 700 : 400}` }, "Abc");
+      if (r.type === "icons") sw.innerHTML = [2, 1, 0].map((i) => iconSvg({ set: r.set, index: i }, 12)).join("");
       list.append(h("div", { class: "name-row" }, sw, h("span", {}, describeRule(r)), h("span", { class: "muted small" }, r.range),
         h("button", { class: "icon-btn", title: "Move up", disabled: i === 0, onclick: () => { ops.tx("Reorder Rules", () => { const c = sheet().cond; [c[i - 1], c[i]] = [c[i], c[i - 1]]; }); render(); } }, icon("ArrowUp", 14)),
         h("button", { class: "icon-btn", title: "Delete", onclick: () => { ops.tx("Delete Rule", () => sheet().cond.splice(i, 1)); render(); } }, icon("Trash2", 14))));

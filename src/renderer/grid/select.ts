@@ -58,8 +58,7 @@ function farCorner() {
 }
 
 function hasValue(row: number, col: number) {
-  const c = S.wb.getCell(S.wb.sheet, row, col);
-  return !!c && (c.v !== undefined || c.f !== undefined);
+  return S.wb.hasContent(S.wb.sheet, row, col);
 }
 
 /** Ctrl+Arrow: jump to the edge of the current block of data. */

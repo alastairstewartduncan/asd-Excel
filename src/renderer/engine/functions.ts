@@ -1,10 +1,10 @@
 // The worksheet function library.
-import type { Arg, EvalContext, Fn } from "./evaluator";
+import { refOf, type Arg, type EvalContext, type Fn } from "./evaluator";
 import { colName } from "./address";
 import { formatValue } from "./format";
 import {
-  CellError, Matrix, compareValues, dateToSerial, err, isErr, nowSerial, parseDateText, parseNumberText, parseTimeText,
-  scalar, serialToParts, toBool, toNumber, toText, todaySerial, type Result, type Value,
+  CellError, Matrix, compareValues, dateToSerial, err, isErr, parseDateText, parseNumberText, parseTimeText,
+  scalar, serialToParts, toBool, toNumber, toText, type Result, type Value,
 } from "./values";
 
 export const FUNCTIONS: Record<string, Fn> = {};
@@ -14,7 +14,7 @@ export const CATEGORIES: Record<string, string[]> = {};
 /** One-line help for each function: syntax and description. */
 export const HELP: Record<string, [string, string]> = {};
 
-function def(category: string, name: string, syntax: string, help: string, fn: Fn) {
+export function def(category: string, name: string, syntax: string, help: string, fn: Fn) {
   FUNCTIONS[name] = fn;
   (CATEGORIES[category] ??= []).push(name);
   HELP[name] = [syntax, help];
@@ -27,32 +27,30 @@ class Bail {
 }
 
 /** Throws the error so the function returns it. */
-function chk<T>(v: T | CellError): T {
+export function chk<T>(v: T | CellError): T {
   if (v instanceof CellError) throw v;
   return v;
 }
 
-const val = (a: Arg | undefined): Value => (a ? scalar(a.value()) : null);
-const num = (a: Arg | undefined, dflt?: number): number => {
+export const val = (a: Arg | undefined): Value => (a ? scalar(a.value()) : null);
+export const num = (a: Arg | undefined, dflt?: number): number => {
   if (!a || a.node.t === "empty") {
     if (dflt === undefined && !a) throw err("#VALUE!");
     if (dflt !== undefined) return dflt;
   }
   return chk(toNumber(val(a)));
 };
-const str = (a: Arg | undefined, dflt = ""): string => (!a || a.node.t === "empty" ? dflt : chk(toText(val(a))));
-const bool = (a: Arg | undefined, dflt = false): boolean => (!a || a.node.t === "empty" ? dflt : chk(toBool(val(a))));
-const int = (a: Arg | undefined, dflt?: number) => Math.trunc(num(a, dflt));
+export const str = (a: Arg | undefined, dflt = ""): string => (!a || a.node.t === "empty" ? dflt : chk(toText(val(a))));
+export const bool = (a: Arg | undefined, dflt = false): boolean => (!a || a.node.t === "empty" ? dflt : chk(toBool(val(a))));
+export const int = (a: Arg | undefined, dflt?: number) => Math.trunc(num(a, dflt));
 
-function matrix(a: Arg): Matrix {
+export function matrix(a: Arg): Matrix {
   const v = a.value();
   return v instanceof Matrix ? v : Matrix.of(v);
 }
 
-const isRange = (a: Arg) => a.node.t === "ref" || a.node.t === "name" || a.node.t === "arr" || a.node.t === "fn";
-
 /** Numbers for SUM/AVERAGE/MIN/MAX: ranges skip text and booleans; direct arguments are converted. */
-function numbers(args: Arg[], opts: { countText?: boolean } = {}): number[] {
+export function numbers(args: Arg[], opts: { countText?: boolean } = {}): number[] {
   const out: number[] = [];
   for (const a of args) {
     if (a.node.t === "empty") continue;
@@ -72,7 +70,7 @@ function numbers(args: Arg[], opts: { countText?: boolean } = {}): number[] {
   return out;
 }
 
-function flat(args: Arg[]): Value[] {
+export function flat(args: Arg[]): Value[] {
   const out: Value[] = [];
   for (const a of args) {
     const v = a.value();
@@ -82,7 +80,7 @@ function flat(args: Arg[]): Value[] {
   return out;
 }
 
-function wrap(fn: Fn): Fn {
+export function wrap(fn: Fn): Fn {
   return (args, ctx) => {
     try {
       return fn(args, ctx);
@@ -94,7 +92,7 @@ function wrap(fn: Fn): Fn {
   };
 }
 
-function math(category: string, name: string, syntax: string, help: string, fn: (...n: number[]) => number) {
+export function math(category: string, name: string, syntax: string, help: string, fn: (...n: number[]) => number) {
   def(category, name, syntax, help, wrap((args) => {
     const r = fn(...args.map((a) => num(a)));
     return isFinite(r) ? r : err("#NUM!");
@@ -114,7 +112,7 @@ function lift1(fn: (v: Value) => Value): Fn {
 
 type Pred = (v: Value) => boolean;
 
-function wildcard(pattern: string): RegExp {
+export function wildcard(pattern: string): RegExp {
   let re = "";
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
@@ -183,9 +181,12 @@ function ifsCells(args: Arg[], start: number): boolean[] | CellError {
 
 // ---------- math & statistics ----------
 
-const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-const mean = (xs: number[]) => (xs.length ? sum(xs) / xs.length : NaN);
-function variance(xs: number[], sample: boolean) {
+/** Smallest and largest without passing every number as an argument, which fails for long lists. */
+const least = (xs: number[]) => xs.reduce((a, b) => (b < a ? b : a), Infinity);
+const most = (xs: number[]) => xs.reduce((a, b) => (b > a ? b : a), -Infinity);
+export const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+export const mean = (xs: number[]) => (xs.length ? sum(xs) / xs.length : NaN);
+export function variance(xs: number[], sample: boolean) {
   if (xs.length < (sample ? 2 : 1)) throw err("#DIV/0!");
   const m = mean(xs);
   return sum(xs.map((x) => (x - m) ** 2)) / (xs.length - (sample ? 1 : 0));
@@ -299,8 +300,11 @@ math("Math", "EVEN", "EVEN(number)", "Rounds up to an even integer.", (x) => Mat
 math("Math", "ODD", "ODD(number)", "Rounds up to an odd integer.", (x) => { const r = Math.ceil(Math.abs(x)); return Math.sign(x || 1) * (r % 2 ? r : r + 1); });
 math("Math", "SIGN", "SIGN(number)", "1, 0 or -1 for the sign of a number.", Math.sign);
 math("Math", "PI", "PI()", "The number π.", () => Math.PI);
-def("Math", "RAND", "RAND()", "A random number between 0 and 1.", () => Math.random());
-math("Math", "RANDBETWEEN", "RANDBETWEEN(bottom, top)", "A random whole number between two numbers.", (a, b) => Math.floor(Math.random() * (Math.floor(b) - Math.ceil(a) + 1)) + Math.ceil(a));
+def("Math", "RAND", "RAND()", "A random number between 0 and 1.", (_a, ctx) => ctx.random());
+def("Math", "RANDBETWEEN", "RANDBETWEEN(bottom, top)", "A random whole number between two numbers.", wrap((args, ctx) => {
+  const a = Math.ceil(num(args[0])), b = Math.floor(num(args[1]));
+  return b < a ? err("#NUM!") : Math.floor(ctx.random() * (b - a + 1)) + a;
+}));
 math("Math", "FACT", "FACT(number)", "Factorial.", (x) => { if (x < 0) return NaN; let r = 1; for (let i = 2; i <= Math.floor(x); i++) r *= i; return r; });
 math("Math", "COMBIN", "COMBIN(number, chosen)", "Number of combinations.", (n, k) => { n = Math.floor(n); k = Math.floor(k); if (k < 0 || n < k) return NaN; let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return Math.round(r); });
 math("Math", "GCD", "GCD(number1, number2)", "Greatest common divisor.", (...xs) => xs.map(Math.floor).reduce((a, b) => { while (b) [a, b] = [b, a % b]; return a; }));
@@ -315,12 +319,26 @@ math("Math", "ASIN", "ASIN(number)", "Arcsine.", Math.asin);
 math("Math", "ACOS", "ACOS(number)", "Arccosine.", Math.acos);
 math("Math", "ATAN", "ATAN(number)", "Arctangent.", Math.atan);
 math("Math", "ATAN2", "ATAN2(x, y)", "Arctangent from x and y.", (x, y) => Math.atan2(y, x));
+/** A range without its filtered-out rows (and hidden ones, if asked) and without other subtotals. */
+function showing(a: Arg, ctx: EvalContext, skipHidden: boolean): Arg {
+  const ref = refOf(a, ctx);
+  const v = a.value();
+  if (!ref) return a;
+  const sheet = ref.sheet ?? ctx.sheet;
+  const m = v instanceof Matrix ? v : Matrix.of(v);
+  const rows = m.rows.map((row, r) => {
+    const state = ctx.rowState(sheet, ref.r1 + r);
+    if (state === "filtered" || (state === "hidden" && skipHidden)) return row.map(() => null);
+    return row.map((x, c) => (x !== null && /^(SUBTOTAL|AGGREGATE)\(/i.test(ctx.formula(sheet, ref.r1 + r, ref.c1 + c) ?? "") ? null : x));
+  });
+  return { node: a.node, value: () => new Matrix(rows) };
+}
 def("Math", "SUBTOTAL", "SUBTOTAL(function_num, ref1, …)", "A subtotal (1 AVERAGE, 2 COUNT, 3 COUNTA, 4 MAX, 5 MIN, 9 SUM …).", wrap((a, ctx) => {
   const n = int(a[0]) % 100;
   const map: Record<number, string> = { 1: "AVERAGE", 2: "COUNT", 3: "COUNTA", 4: "MAX", 5: "MIN", 6: "PRODUCT", 7: "STDEV", 8: "STDEVP", 9: "SUM", 10: "VAR", 11: "VARP" };
   const f = map[n];
   if (!f) return err("#VALUE!");
-  return FUNCTIONS[f](a.slice(1), ctx);
+  return FUNCTIONS[f](a.slice(1).map((x) => showing(x, ctx, int(a[0]) > 100)), ctx);
 }));
 def("Math", "AGGREGATE", "AGGREGATE(function_num, options, ref1, …)", "Like SUBTOTAL, ignoring errors.", wrap((a, ctx) => {
   const n = int(a[0]);
@@ -347,19 +365,19 @@ def("Statistical", "AVERAGEIFS", "AVERAGEIFS(average_range, criteria_range1, cri
   const xs = ar.filter((v, i) => mask[i] && typeof v === "number") as number[];
   return xs.length ? mean(xs) : err("#DIV/0!");
 }));
-def("Statistical", "MIN", "MIN(number1, …)", "The smallest number.", wrap((a) => { const xs = numbers(a); return xs.length ? Math.min(...xs) : 0; }));
-def("Statistical", "MAX", "MAX(number1, …)", "The largest number.", wrap((a) => { const xs = numbers(a); return xs.length ? Math.max(...xs) : 0; }));
+def("Statistical", "MIN", "MIN(number1, …)", "The smallest number.", wrap((a) => { const xs = numbers(a); return xs.length ? least(xs) : 0; }));
+def("Statistical", "MAX", "MAX(number1, …)", "The largest number.", wrap((a) => { const xs = numbers(a); return xs.length ? most(xs) : 0; }));
 def("Statistical", "MINIFS", "MINIFS(min_range, criteria_range1, criteria1, …)", "Smallest value that meets conditions.", wrap((args) => {
   const r = [...matrix(args[0]).values()];
   const mask = chk(ifsCells(args, 1));
   const xs = r.filter((v, i) => mask[i] && typeof v === "number") as number[];
-  return xs.length ? Math.min(...xs) : 0;
+  return xs.length ? least(xs) : 0;
 }));
 def("Statistical", "MAXIFS", "MAXIFS(max_range, criteria_range1, criteria1, …)", "Largest value that meets conditions.", wrap((args) => {
   const r = [...matrix(args[0]).values()];
   const mask = chk(ifsCells(args, 1));
   const xs = r.filter((v, i) => mask[i] && typeof v === "number") as number[];
-  return xs.length ? Math.max(...xs) : 0;
+  return xs.length ? most(xs) : 0;
 }));
 def("Statistical", "COUNT", "COUNT(value1, …)", "Counts cells that contain numbers.", wrap((args) => {
   let n = 0;
@@ -454,7 +472,7 @@ def("Statistical", "FORECAST", "FORECAST(x, known_ys, known_xs)", "Predicts a va
 }));
 FUNCTIONS["FORECAST.LINEAR"] = FUNCTIONS.FORECAST;
 
-function pairs(a: Arg, b: Arg): [number[], number[]] {
+export function pairs(a: Arg, b: Arg): [number[], number[]] {
   const A = [...matrix(a).values()];
   const B = [...matrix(b).values()];
   if (A.length !== B.length) throw err("#N/A");
@@ -501,6 +519,7 @@ def("Logical", "IFERROR", "IFERROR(value, value_if_error)", "Returns a fallback 
 });
 def("Logical", "IFNA", "IFNA(value, value_if_na)", "Returns a fallback if the value is #N/A.", (a) => {
   const v = a[0].value();
+  if (v instanceof Matrix) return new Matrix(v.rows.map((r) => r.map((x) => (isErr(x) && x.code === "#N/A" ? scalar(a[1]?.value() ?? null) : x))));
   return isErr(v) && v.code === "#N/A" ? (a[1] ? a[1].value() : null) : v;
 });
 function logicalArgs(args: Arg[]): boolean[] {
@@ -616,7 +635,7 @@ def("Text", "TEXTAFTER", "TEXTAFTER(text, delimiter, [instance])", "Text after a
 
 // ---------- date & time ----------
 
-const dateArg = (a: Arg | undefined): number => {
+export const dateArg = (a: Arg | undefined): number => {
   const v = val(a);
   if (typeof v === "string") {
     const d = parseDateText(v);
@@ -628,8 +647,8 @@ const dateArg = (a: Arg | undefined): number => {
   return n;
 };
 
-def("Date & Time", "TODAY", "TODAY()", "Today's date.", () => todaySerial());
-def("Date & Time", "NOW", "NOW()", "The current date and time.", () => nowSerial());
+def("Date & Time", "TODAY", "TODAY()", "Today's date.", (_a, ctx) => Math.floor(ctx.now()));
+def("Date & Time", "NOW", "NOW()", "The current date and time.", (_a, ctx) => ctx.now());
 def("Date & Time", "DATE", "DATE(year, month, day)", "A date from year, month and day.", wrap((a) => {
   let y = int(a[0]);
   if (y < 1900) y += 1900;
@@ -702,7 +721,7 @@ def("Date & Time", "DATEDIF", "DATEDIF(start, end, unit)", "Difference in \"Y\",
   }
   return err("#NUM!");
 }));
-function holidays(a: Arg | undefined): Set<number> {
+export function holidays(a: Arg | undefined): Set<number> {
   if (!a) return new Set();
   return new Set(flat([a]).filter((v) => typeof v === "number").map((v) => Math.floor(v as number)));
 }
@@ -750,13 +769,42 @@ def("Date & Time", "YEARFRAC", "YEARFRAC(start, end, [basis])", "Fraction of a y
 
 // ---------- lookup & reference ----------
 
+/** The first column (or the only row) of a table, kept with the table so repeated lookups share it. */
+const firstLists = new WeakMap<Matrix, Value[]>();
+export function listOf(m: Matrix, vertical: boolean): Value[] {
+  if (!vertical) return m.rows[0] ?? [];
+  let l = firstLists.get(m);
+  if (!l) firstLists.set(m, (l = m.rows.map((r) => r[0])));
+  return l;
+}
+
+/** Positions of values in a list, built the second time a long list is searched so many lookups stay quick. */
+const listIndex = new WeakMap<Value[], Map<string, number> | true>();
+const indexKey = (v: Value) => (typeof v === "number" ? `n${+v.toPrecision(15)}` : typeof v === "string" ? `s${v.toLowerCase()}` : typeof v === "boolean" ? `b${v}` : null);
+export function findExact(needle: Value, list: Value[]): number {
+  const k = indexKey(needle);
+  if (k === null) return -1;
+  let ix = listIndex.get(list);
+  if (!ix && list.length > 64) listIndex.set(list, true);
+  if (ix === true) {
+    ix = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const vk = indexKey(list[i]);
+      if (vk !== null && !ix.has(vk)) ix.set(vk, i);
+    }
+    listIndex.set(list, ix);
+  }
+  if (ix) return ix.get(k) ?? -1;
+  return list.findIndex((v) => v !== null && typeof v === typeof needle && compareValues(v, needle) === 0);
+}
+
 function lookupIndex(needle: Value, list: Value[], mode: 0 | 1 | -1, wildcards = true): number {
   if (mode === 0) {
     if (typeof needle === "string" && wildcards && /[*?~]/.test(needle)) {
       const re = wildcard(needle);
       return list.findIndex((v) => typeof v === "string" && re.test(v));
     }
-    return list.findIndex((v) => v !== null && compareValues(v, needle) === 0 && typeof v === typeof needle);
+    return findExact(needle, list);
   }
   // Approximate match on sorted data (binary search like Excel).
   let lo = 0, hi = list.length - 1, best = -1;
@@ -782,7 +830,7 @@ def("Lookup", "VLOOKUP", "VLOOKUP(lookup_value, table, col_index, [approximate])
   if (ci < 1) return err("#VALUE!");
   if (ci > t.width) return err("#REF!");
   const approx = a[3] && a[3].node.t !== "empty" ? bool(a[3]) : true;
-  const idx = lookupIndex(needle, t.rows.map((r) => r[0]), approx ? 1 : 0);
+  const idx = lookupIndex(needle, listOf(t, true), approx ? 1 : 0);
   return idx < 0 ? err("#N/A") : t.get(idx, ci - 1);
 }));
 def("Lookup", "HLOOKUP", "HLOOKUP(lookup_value, table, row_index, [approximate])", "Looks up a value in the top row of a table.", wrap((a) => {
@@ -802,12 +850,15 @@ def("Lookup", "XLOOKUP", "XLOOKUP(lookup_value, lookup_array, return_array, [if_
   const la = matrix(a[1]);
   const ra = matrix(a[2]);
   const vertical = la.width === 1;
-  const list = vertical ? la.rows.map((r) => r[0]) : la.rows[0];
+  const list = listOf(la, vertical);
   const mode = int(a[4], 0);
   const search = int(a[5], 1);
   let idx = -1;
-  const order = list.map((_, i) => i);
+  const quick = mode === 0 && search > 0;
+  const order = quick ? [] : list.map((_, i) => i);
   if (search < 0) order.reverse();
+  if (quick) idx = findExact(needle, list);
+  else
   if (mode === 0 || mode === 2) {
     const re = mode === 2 && typeof needle === "string" ? wildcard(needle) : null;
     idx = order.find((i) => (re ? typeof list[i] === "string" && re.test(list[i] as string) : list[i] !== null && compareValues(list[i], needle) === 0)) ?? -1;
@@ -830,7 +881,7 @@ def("Lookup", "MATCH", "MATCH(lookup_value, lookup_array, [match_type])", "Posit
   const needle = val(a[0]);
   if (isErr(needle)) return needle;
   const m = matrix(a[1]);
-  const list = m.width === 1 ? m.rows.map((r) => r[0]) : m.rows[0];
+  const list = listOf(m, m.width === 1);
   const t = int(a[2], 1);
   const idx = lookupIndex(needle, list, t === 0 ? 0 : t > 0 ? 1 : -1);
   return idx < 0 ? err("#N/A") : idx + 1;
@@ -860,9 +911,10 @@ def("Lookup", "INDEX", "INDEX(array, row_num, [column_num])", "The value at a ro
   let c = int(a[2], 0);
   if (m.height === 1 && a.length === 2) { c = r; r = 1; }
   if (r < 0 || c < 0 || r > m.height || c > m.width) return err("#REF!");
+  const from = m.origin;
   if (r === 0 && c === 0) return m;
-  if (r === 0) return new Matrix(m.rows.map((row) => [row[c - 1]]));
-  if (c === 0) return m.width === 1 ? m.get(r - 1, 0) : new Matrix([m.rows[r - 1]]);
+  if (r === 0) return new Matrix(m.rows.map((row) => [row[c - 1]]), from && { ...from, c: from.c + c - 1 });
+  if (c === 0) return m.width === 1 ? m.get(r - 1, 0) : new Matrix([m.rows[r - 1]], from && { ...from, r: from.r + r - 1 });
   return m.get(r - 1, c - 1);
 }));
 def("Lookup", "CHOOSE", "CHOOSE(index, value1, value2, …)", "Picks a value from a list by position.", wrap((a) => {
@@ -870,26 +922,26 @@ def("Lookup", "CHOOSE", "CHOOSE(index, value1, value2, …)", "Picks a value fro
   if (i < 1 || i >= a.length) return err("#VALUE!");
   return a[i].value();
 }));
-def("Lookup", "ROW", "ROW([reference])", "The row number of a reference.", (a, ctx) => {
-  if (!a.length) return ctx.row + 1;
-  const n = a[0].node;
-  if (n.t === "ref") return n.ref.r1 + 1;
-  return err("#VALUE!");
-});
-def("Lookup", "COLUMN", "COLUMN([reference])", "The column number of a reference.", (a, ctx) => {
-  if (!a.length) return ctx.col + 1;
-  const n = a[0].node;
-  if (n.t === "ref") return n.ref.c1 + 1;
-  return err("#VALUE!");
-});
+/** ROW and COLUMN: one number for a cell, or a list of them for a range. */
+function position(a: Arg[], ctx: EvalContext, axis: "row" | "col"): Result {
+  if (!a.length) return (axis === "row" ? ctx.row : ctx.col) + 1;
+  const ref = refOf(a[0], ctx);
+  if (!ref) return isErr(a[0].value()) ? a[0].value() : err("#VALUE!");
+  const v = a[0].value();
+  const m = v instanceof Matrix ? v : Matrix.of(v);
+  if (axis === "row") return ref.kind === "cell" || m.height === 1 ? ref.r1 + 1 : new Matrix(m.rows.map((_, i) => [ref.r1 + i + 1]));
+  return ref.kind === "cell" || m.width === 1 ? ref.c1 + 1 : new Matrix([Array.from({ length: m.width }, (_, i) => ref.c1 + i + 1)]);
+}
+def("Lookup", "ROW", "ROW([reference])", "The row number of a reference.", (a, ctx) => position(a, ctx, "row"));
+def("Lookup", "COLUMN", "COLUMN([reference])", "The column number of a reference.", (a, ctx) => position(a, ctx, "col"));
 def("Lookup", "ROWS", "ROWS(array)", "The number of rows in a range.", wrap((a) => {
   const n = a[0].node;
-  if (n.t === "ref") return Math.abs(n.ref.r2 - n.ref.r1) + 1;
+  if (n.t === "ref" && !n.ref.spill) return Math.abs(n.ref.r2 - n.ref.r1) + 1;
   return matrix(a[0]).height;
 }));
 def("Lookup", "COLUMNS", "COLUMNS(array)", "The number of columns in a range.", wrap((a) => {
   const n = a[0].node;
-  if (n.t === "ref") return Math.abs(n.ref.c2 - n.ref.c1) + 1;
+  if (n.t === "ref" && !n.ref.spill) return Math.abs(n.ref.c2 - n.ref.c1) + 1;
   return matrix(a[0]).width;
 }));
 def("Lookup", "ADDRESS", "ADDRESS(row, column, [abs_num])", "A cell address as text.", wrap((a) => {
@@ -903,16 +955,10 @@ def("Lookup", "TRANSPOSE", "TRANSPOSE(array)", "Swaps rows and columns.", wrap((
   const m = matrix(a[0]);
   return new Matrix(Array.from({ length: m.width }, (_, c) => m.rows.map((r) => r[c])));
 }));
-def("Lookup", "UNIQUE", "UNIQUE(array)", "Unique values from a list (first one shown in the cell).", wrap((a) => {
-  const m = matrix(a[0]);
-  const seen = new Set<string>();
-  const rows = m.rows.filter((r) => { const k = JSON.stringify(r); if (seen.has(k)) return false; seen.add(k); return true; });
-  return new Matrix(rows);
-}));
 
 // ---------- information ----------
 
-def("Information", "ISBLANK", "ISBLANK(value)", "TRUE if the cell is empty.", (a) => scalar(a[0].value()) === null);
+def("Information", "ISBLANK", "ISBLANK(value)", "TRUE if the cell is empty.", lift1((v) => v === null));
 def("Information", "ISNUMBER", "ISNUMBER(value)", "TRUE if the value is a number.", lift1((v) => typeof v === "number"));
 def("Information", "ISTEXT", "ISTEXT(value)", "TRUE if the value is text.", lift1((v) => typeof v === "string"));
 def("Information", "ISNONTEXT", "ISNONTEXT(value)", "TRUE if the value is not text.", lift1((v) => typeof v !== "string"));
@@ -922,7 +968,10 @@ def("Information", "ISERR", "ISERR(value)", "TRUE if the value is an error other
 def("Information", "ISNA", "ISNA(value)", "TRUE if the value is #N/A.", lift1((v) => isErr(v) && v.code === "#N/A"));
 def("Information", "ISEVEN", "ISEVEN(number)", "TRUE if the number is even.", wrap((a) => Math.floor(Math.abs(num(a[0]))) % 2 === 0));
 def("Information", "ISODD", "ISODD(number)", "TRUE if the number is odd.", wrap((a) => Math.floor(Math.abs(num(a[0]))) % 2 === 1));
-def("Information", "ISFORMULA", "ISFORMULA(reference)", "TRUE if the cell holds a formula.", () => false);
+def("Information", "ISFORMULA", "ISFORMULA(reference)", "TRUE if the cell holds a formula.", (a, ctx) => {
+  const r = a[0] && refOf(a[0], ctx);
+  return r ? ctx.formula(r.sheet ?? ctx.sheet, r.r1, r.c1) !== undefined : err("#VALUE!");
+});
 def("Information", "NA", "NA()", "The #N/A error.", () => err("#N/A"));
 def("Information", "TYPE", "TYPE(value)", "1 number, 2 text, 4 logical, 16 error, 64 array.", (a) => {
   const v = a[0].value();
@@ -1006,5 +1055,3 @@ def("Financial", "IRR", "IRR(values, [guess])", "Internal rate of return.", wrap
 }));
 def("Financial", "SLN", "SLN(cost, salvage, life)", "Straight-line depreciation for one period.", wrap((a) => { const life = num(a[2]); return life === 0 ? err("#DIV/0!") : (num(a[0]) - num(a[1])) / life; }));
 
-/** Every function name, sorted, for autocomplete. */
-export const FUNCTION_NAMES = Object.keys(FUNCTIONS).sort();

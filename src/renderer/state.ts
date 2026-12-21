@@ -10,6 +10,8 @@ export interface CurrentFile {
   format: SaveFormat | BookFormat;
   /** The person chose to keep saving in a format that drops formatting, so don't ask again. */
   keepFormat?: boolean;
+  /** Things in the file that the app can't keep. Saving over it asks first. */
+  lost?: string[];
 }
 
 export interface Selection {

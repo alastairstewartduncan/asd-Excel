@@ -90,14 +90,20 @@ export async function openWorkbook(path?: string) {
       toast(`New workbook from the ${f.name} template`);
       return;
     }
-    loadWorkbook(wb, { path: info.canSave ? f.path : null, name: f.name, format: f.format });
+    // The app writes ordinary workbooks, which Excel refuses to open under a macro workbook's name.
+    const macro = /\.xlsm$/i.test(f.name);
+    const lost = wb.lost.length ? wb.lost : undefined;
+    loadWorkbook(wb, { path: info.canSave && !macro ? f.path : null, name: f.name, format: f.format, lost });
     if (f.path) window.api.addRecent(f.path);
     if (f.format === "csv" || f.format === "tsv") toast(`Opened ${f.name}. Save as Excel (.xlsx) to keep formatting and formulas.`, 4000);
+    else if (lost) toast(`${f.name} has things this app can't keep: ${lostWords(lost)}. Your file won't be changed unless you say so.`, 7000);
     else if (!info.keepsEverything) toast(`Opened ${f.name} (${info.label}). Save as Excel (.xlsx) to keep any formatting you add.`, 4500);
   } catch (err) {
     alertBox("Couldn't open the file", cleanError(err));
   }
 }
+
+const lostWords = (lost: string[]) => lost.map((t) => t.replace(/ \(.*\)$/, "").toLowerCase()).join(", ");
 
 async function parseFile(format: BookFormat, data: string, name: string): Promise<Workbook> {
   if (format === "csv" || format === "tsv") {
@@ -191,8 +197,8 @@ const keeps = (f: SaveFormat) => (formatInfo(f).keepsFormulas ? "values and form
 const isSaveFormat = (f: string): f is SaveFormat => (SAVE_FORMATS as string[]).includes(f);
 
 /** Asks where to save, Excel (.xlsx) first unless another format is asked for. */
-async function askWhere(format: SaveFormat, formats: SaveFormat[] = SAVE_FORMATS.filter((f) => f !== "html")) {
-  const base = S.file.name.replace(/\.[^.]+$/, "") || "Book1";
+async function askWhere(format: SaveFormat, formats: SaveFormat[] = SAVE_FORMATS.filter((f) => f !== "html"), copy = false) {
+  const base = (S.file.name.replace(/\.[^.]+$/, "") || "Book1") + (copy ? " (copy)" : "");
   return window.api.pickSavePath({ suggestedName: `${base}.${saveExt(format)}`, format, formats });
 }
 
@@ -220,9 +226,24 @@ export async function saveWorkbook(saveAs = false, format?: SaveFormat): Promise
       path = null;
     } else S.file.keepFormat = true;
   }
+  if (path && S.file.lost?.length) {
+    const d = openDialog("Save over the original?", [
+      h("p", {}, `${S.file.name} has things that A.S.D Excel can't keep. Saving over it removes them:`),
+      h("ul", { class: "lost-list" }, ...S.file.lost.map((t) => h("li", {}, t))),
+      h("p", {}, "Save a copy to leave the original as it is."),
+    ], [
+      { label: "Cancel", value: "cancel" },
+      { label: "Save over it", value: "over" },
+      { label: "Save a copy", value: "copy", primary: true },
+    ], { width: 480 });
+    const choice = await d.result;
+    if (choice !== "over" && choice !== "copy") return false;
+    if (choice === "over") S.file.lost = undefined;
+    else path = null;
+  }
   try {
     if (!path) {
-      const picked = await askWhere(target);
+      const picked = await askWhere(target, undefined, !!S.file.lost?.length);
       if (!picked) return false;
       path = picked.path;
       target = picked.format;
@@ -329,7 +350,7 @@ function pdfRequest(): PdfRequest {
 
 async function withPrintLayout<T>(fn: () => Promise<T>, all = false): Promise<T> {
   if (isEditing()) commitEdit(0, 0);
-  buildPrintLayout(all ? S.wb.sheets : [S.wb.sheet]);
+  buildPrintLayout(all ? S.wb.sheets.filter((s) => !s.hidden) : [S.wb.sheet]);
   // Let charts render.
   await new Promise((r) => setTimeout(r, 60));
   document.body.classList.add("printing");
@@ -438,7 +459,7 @@ export function insertSheet() {
 }
 
 export async function deleteSheet(i: number) {
-  if (S.wb.sheets.length <= 1) return toast("A workbook needs at least one sheet.");
+  if (S.wb.sheets.filter((s) => !s.hidden).length <= 1 && !S.wb.sheets[i].hidden) return toast("A workbook needs at least one sheet.");
   const sh = S.wb.sheets[i];
   const empty = !sh.cells.size && !sh.charts.length;
   if (!empty && !(await confirmBox("Delete sheet", `Delete "${sh.name}"? You can undo this with Ctrl+Z.`, "Delete"))) return;
@@ -490,6 +511,42 @@ export function duplicateSheet(i: number) {
 export function moveSheet(from: number, to: number) {
   if (from === to || to < 0 || to >= S.wb.sheets.length) return;
   S.wb.transact("Move Sheet", () => S.wb.moveSheet(from, to));
+}
+
+/** The next sheet along that isn't hidden, going round at the ends. */
+export function nextSheet(from: number, dir: number): number {
+  const n = S.wb.sheets.length;
+  let i = from;
+  do i = (i + dir + n) % n;
+  while (S.wb.sheets[i].hidden && i !== from);
+  return i;
+}
+
+export function hideSheet(i: number) {
+  if (S.wb.sheets.filter((s) => !s.hidden).length <= 1) return toast("A workbook needs at least one sheet showing.");
+  saveSheetView();
+  S.wb.transact("Hide Sheet", () => {
+    S.wb.sheets[i].hidden = "hidden";
+    S.wb.showActive();
+  });
+  restoreSheetView();
+}
+
+export async function unhideSheets() {
+  const hidden = S.wb.sheets.filter((s) => s.hidden === "hidden");
+  if (!hidden.length) return toast("No sheets are hidden.");
+  const boxes = hidden.map((s) => ({ s, box: h("input", { type: "checkbox", checked: hidden.length === 1 }) as HTMLInputElement }));
+  const d = openDialog("Unhide sheets", h("div", { class: "unhide-list" }, ...boxes.map((b) => h("label", { class: "check" }, b.box, ` ${b.s.name}`))),
+    [{ label: "Cancel", value: "cancel" }, { label: "Unhide", value: "ok", primary: true }], { width: 340 });
+  if ((await d.result) !== "ok") return;
+  const ids = boxes.filter((b) => b.box.checked).map((b) => b.s.id);
+  if (!ids.length) return;
+  saveSheetView();
+  S.wb.transact("Unhide Sheets", () => {
+    for (const s of S.wb.sheets) if (ids.includes(s.id)) s.hidden = undefined;
+    S.wb.active = S.wb.sheets.findIndex((s) => s.id === ids[0]);
+  });
+  restoreSheetView();
 }
 
 export function setTabColor(i: number, color: string | undefined) {
@@ -554,9 +611,9 @@ export function scheduleBackgroundSaves() {
     if (S.dirty) window.api.writeRecovery(snapshot());
   }, 3000);
   clearTimeout(autosaveTimer);
-  if (S.settings.autosave && S.file.path && S.file.format === "xlsx") {
+  if (S.settings.autosave && S.file.path && S.file.format === "xlsx" && !S.file.lost?.length) {
     autosaveTimer = window.setTimeout(async () => {
-      if (!S.dirty || !S.file.path || isEditing()) return;
+      if (!S.dirty || !S.file.path || S.file.lost?.length || isEditing()) return;
       const { data, encoding } = await serialise("xlsx");
       await window.api.saveFile({ path: S.file.path, format: "xlsx", data, encoding });
       markDirty(false);

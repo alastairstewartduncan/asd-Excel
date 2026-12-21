@@ -7,6 +7,10 @@ import * as ops from "./ops";
 import * as book from "./bookops";
 import * as dlg from "./dialogs";
 import * as ai from "./panels/ai";
+import { openList, validationDialog } from "./features/validation";
+import { validationAt } from "./features/rules";
+import { clearSparklines, sparklineDialog } from "./features/sparklines";
+import { paneOpen } from "./panels/pane";
 import { prompt, toast } from "./ui/dom";
 import { redraw, scrollToCell } from "./grid/grid";
 import { startEdit } from "./grid/editor";
@@ -104,8 +108,7 @@ function selectWhole(axis: "row" | "col") {
 }
 
 function switchSheet(dir: 1 | -1) {
-  const n = S.wb.sheets.length;
-  book.activateSheet((S.wb.active + dir + n) % n);
+  book.activateSheet(book.nextSheet(S.wb.active, dir));
 }
 
 const C: Command[] = [
@@ -241,6 +244,8 @@ const C: Command[] = [
   { id: "sheet.delete", label: "Delete sheet", icon: "FileX2", group: "Sheet", run: () => book.deleteSheet(S.wb.active), enabled: () => S.wb.sheets.length > 1 },
   { id: "sheet.rename", label: "Rename sheet…", icon: "PenLine", group: "Sheet", run: () => book.renameSheetPrompt(S.wb.active) },
   { id: "sheet.duplicate", label: "Duplicate sheet", icon: "Copy", group: "Sheet", run: () => book.duplicateSheet(S.wb.active) },
+  { id: "sheet.hide", label: "Hide sheet", icon: "EyeOff", group: "Sheet", run: () => book.hideSheet(S.wb.active) },
+  { id: "sheet.unhide", label: "Unhide sheets…", icon: "Eye", group: "Sheet", run: () => book.unhideSheets(), enabled: () => S.wb.sheets.some((s) => s.hidden === "hidden") },
   { id: "sheet.next", label: "Next sheet", icon: "ChevronRight", group: "Sheet", shortcut: "Ctrl+PageDown", run: () => switchSheet(1) },
   { id: "sheet.prev", label: "Previous sheet", icon: "ChevronLeft", group: "Sheet", shortcut: "Ctrl+PageUp", run: () => switchSheet(-1) },
 
@@ -291,6 +296,15 @@ const C: Command[] = [
   { id: "data.textToCols", label: "Text to columns…", icon: "Columns3", group: "Data", run: () => dlg.showTextToColumns() },
   { id: "data.condFormat", label: "Conditional formatting", icon: "Highlighter", group: "Data", run: (a) => dlg.condFormatMenu(a) },
   { id: "data.clearCond", label: "Clear conditional formatting", icon: "Eraser", group: "Data", run: () => dlg.clearCondFormats(), enabled: () => S.wb.sheet.cond.length > 0 },
+
+  { id: "data.validation", label: "Data validation…", icon: "ListChecks", group: "Data", run: () => validationDialog(), active: () => !!validationAt(S.wb.sheet, S.sel.active.row, S.sel.active.col) },
+  { id: "data.dropdown", label: "Drop-down list…", icon: "ChevronsUpDown", group: "Data", run: () => validationDialog("list") },
+  { id: "data.pick", label: "Pick from the list", icon: "ChevronDown", group: "Data", shortcut: "Alt+Down", run: () => openList() },
+  { id: "data.goalSeek", label: "Goal Seek…", icon: "Target", group: "Data", run: () => import("./features/goalseek").then((m) => m.goalSeekDialog()) },
+  { id: "data.check", label: "Workbook Check", icon: "ShieldCheck", group: "Review", run: () => import("./panels/check").then((m) => m.openCheck()), active: () => paneOpen("check") },
+  { id: "ins.pivot", label: "PivotTable", icon: "Table2", group: "Insert", run: () => import("./panels/pivot").then((m) => m.openPivot()), active: () => paneOpen("pivot") },
+  ...([["line", "ChartLine", "Line"], ["column", "ChartColumn", "Column"], ["winloss", "ChartNoAxesColumn", "Win/loss"]] as const).map(([t, ic, l]) => ({ id: `ins.spark.${t}`, label: `${l} sparklines…`, icon: ic, group: "Insert", run: () => sparklineDialog(t) })),
+  { id: "ins.spark.clear", label: "Clear sparklines", icon: "Eraser", group: "Insert", run: () => clearSparklines(), enabled: () => S.wb.sheet.sparklines.length > 0 },
 
   // Review
   { id: "rev.note", label: "New / edit note", icon: "StickyNote", group: "Review", run: () => dlg.editNote() },
@@ -357,7 +371,7 @@ const KEYMAP: Record<string, string> = {
   "ctrl+-": "cells.delete", "ctrl+shift++": "cells.insert", "ctrl+shift+=": "cells.insert", "ctrl++": "cells.insert",
   "ctrl+ ": "cells.selectCol", "shift+ ": "cells.selectRow",
   "shift+f11": "sheet.insert", "ctrl+pagedown": "sheet.next", "ctrl+pageup": "sheet.prev",
-  "ctrl+shift+a": "ai.pane", "ctrl+shift+p": "view.palette", "f11": "view.fullscreen", "f1": "help.shortcuts",
+  "alt+arrowdown": "data.pick", "ctrl+shift+a": "ai.pane", "ctrl+shift+p": "view.palette", "f11": "view.fullscreen", "f1": "help.shortcuts",
   "ctrl+alt+=": "view.zoomIn", "ctrl+alt+-": "view.zoomOut", "ctrl+alt+0": "view.zoom100",
 };
 

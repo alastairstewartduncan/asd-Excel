@@ -1,12 +1,15 @@
 // Conditional formatting: works out the extra style for a cell from the sheet's rules.
 import { parseRange, inRange, type Range } from "../engine/address";
+import { offsetFormula } from "../engine/parser";
+import { iconCount, type CellIcon } from "./icons";
 import type { CellStyle, CondRule, Sheet, Workbook } from "../engine/workbook";
-import { CellError, compareValues, isErr, parseNumberText, toNumber, type Value } from "../engine/values";
+import { CellError, Matrix, compareValues, toBool, isErr, parseNumberText, toNumber, type Value } from "../engine/values";
 
 export interface CondResult {
   style?: CellStyle;
   bar?: { pct: number; color: string };
   scale?: string;
+  icon?: CellIcon;
 }
 
 interface Stats {
@@ -16,6 +19,8 @@ interface Stats {
   max: number;
   avg: number;
   counts: Map<string, number>;
+  /** Numbers in order, smallest first. */
+  sorted: number[];
 }
 
 let statsCache = new WeakMap<CondRule, Stats>();
@@ -45,10 +50,11 @@ function stats(wb: Workbook, sheet: Sheet, rule: CondRule, range: Range): Stats 
   s = {
     range,
     nums,
-    min: nums.length ? Math.min(...nums) : 0,
-    max: nums.length ? Math.max(...nums) : 0,
+    min: nums.length ? nums.reduce((a, b) => Math.min(a, b)) : 0,
+    max: nums.length ? nums.reduce((a, b) => Math.max(a, b)) : 0,
     avg: nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0,
     counts,
+    sorted: [...nums].sort((a, b) => a - b),
   };
   statsCache.set(rule, s);
   return s;
@@ -104,9 +110,9 @@ export function condFor(wb: Workbook, sheet: Sheet, row: number, col: number, v:
       case "bottom": {
         if (typeof v !== "number") break;
         const st = stats(wb, sheet, rule, range);
-        const sorted = [...st.nums].sort((x, y) => (rule.type === "top" ? y - x : x - y));
-        const n = rule.percent ? Math.max(1, Math.floor((sorted.length * rule.n) / 100)) : rule.n;
-        const cut = sorted[Math.min(sorted.length, n) - 1];
+        const size = st.sorted.length;
+        const n = Math.min(size, rule.percent ? Math.max(1, Math.floor((size * rule.n) / 100)) : rule.n);
+        const cut = st.sorted[rule.type === "top" ? size - n : n - 1];
         hit = cut !== undefined && (rule.type === "top" ? v >= cut : v <= cut);
         break;
       }
@@ -131,6 +137,25 @@ export function condFor(wb: Workbook, sheet: Sheet, row: number, col: number, v:
       case "error":
         hit = isErr(v);
         break;
+      case "formula": {
+        // Written for the first cell of the rule, and moved along for the others.
+        const first = parseRange(rule.range.split(/[ ,]+/)[0].replace(/\$/g, ""))!;
+        const res = wb.evaluate(offsetFormula(rule.formula, row - first.r1, col - first.c1), sheet, row, col);
+        const x = res instanceof Matrix ? res.get(0, 0) : res;
+        hit = !isErr(x) && toBool(x) === true;
+        break;
+      }
+      case "icons": {
+        if (typeof v !== "number") break;
+        const st = stats(wb, sheet, rule, range);
+        const n = iconCount(rule.set);
+        // Like Excel: equal bands between the smallest and the largest number.
+        const pct = st.max > st.min ? ((v - st.min) / (st.max - st.min)) * 100 : 100;
+        let index = 0;
+        for (let i = 1; i < n; i++) if (pct >= Math.round((100 * i) / n)) index = i;
+        out = { ...(out ?? {}), icon: { set: rule.set, index: rule.reverse ? n - 1 - index : index } };
+        continue;
+      }
       case "dataBar": {
         if (typeof v !== "number") break;
         const st = stats(wb, sheet, rule, range);

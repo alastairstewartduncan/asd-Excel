@@ -1,6 +1,6 @@
 // Formula tokenizer, parser and reference rewriting (for fill, copy, insert and delete).
 import { colIndex, colName, MAX_COLS, MAX_ROWS, quoteSheet } from "./address";
-import { ERRORS, type ErrorCode } from "./values";
+import { ERRORS, type ErrorCode, type Result } from "./values";
 
 // ---------- tokens ----------
 
@@ -18,6 +18,8 @@ export interface RefInfo {
   ac1: boolean;
   ar2: boolean;
   ac2: boolean;
+  /** "A1#": the whole result that spills from the cell. */
+  spill?: boolean;
 }
 
 export interface Token {
@@ -106,7 +108,11 @@ export function tokenize(src: string): Token[] {
     const ref = matchRef(body);
     if (ref) {
       ref.info.sheet = sheet;
-      const len = prefixLen + ref.len;
+      let len = prefixLen + ref.len;
+      if (ref.info.kind === "cell" && src[i + len] === "#") {
+        ref.info.spill = true;
+        len++;
+      }
       out.push({ type: "ref", text: src.slice(i, i + len), start: i, end: i + len, ref: ref.info });
       i += len;
       continue;
@@ -142,7 +148,7 @@ export function tokenize(src: string): Token[] {
       i += 2;
       continue;
     }
-    if ("+-*/^&=<>%".includes(ch)) {
+    if ("+-*/^&=<>%@".includes(ch)) {
       out.push({ type: "op", text: ch, start: i, end: i + 1 });
       i++;
       continue;
@@ -196,7 +202,7 @@ export function refText(r: RefInfo): string {
   const cell = (row: number, col: number, ar: boolean, ac: boolean) => `${ac ? "$" : ""}${colName(col)}${ar ? "$" : ""}${row + 1}`;
   switch (r.kind) {
     case "cell":
-      return pre + cell(r.r1, r.c1, r.ar1, r.ac1);
+      return pre + cell(r.r1, r.c1, r.ar1, r.ac1) + (r.spill ? "#" : "");
     case "range":
       return pre + cell(r.r1, r.c1, r.ar1, r.ac1) + ":" + cell(r.r2, r.c2, r.ar2, r.ac2);
     case "cols":
@@ -269,6 +275,12 @@ export type Node =
   | { t: "bin"; op: string; a: Node; b: Node }
   | { t: "pct"; a: Node }
   | { t: "arr"; rows: Node[][] }
+  /** Calls the result of an expression, e.g. LAMBDA(x, x+1)(2). */
+  | { t: "call"; fn: Node; args: Node[] }
+  /** "@": the single value on the formula's own row or column. */
+  | { t: "one"; a: Node }
+  /** A value worked out already (used when functions call each other). */
+  | { t: "val"; v: Result }
   | { t: "empty" };
 
 const BIN_PREC: Record<string, number> = { "=": 1, "<>": 1, "<": 1, ">": 1, "<=": 1, ">=": 1, "&": 2, "+": 3, "-": 3, "*": 4, "/": 4, "^": 5 };
@@ -315,12 +327,39 @@ export function parseFormula(formula: string): Node {
       const a = parseUnary();
       return t.text === "-" ? { t: "un", op: "-", a } : a;
     }
+    if (t && t.type === "op" && t.text === "@") {
+      next();
+      return { t: "one", a: parseUnary() };
+    }
     let node = parsePrimary();
+    while (peek()?.type === "(") {
+      next();
+      node = { t: "call", fn: node, args: parseArgs("(") };
+    }
     while (peek()?.type === "op" && peek()!.text === "%") {
       next();
       node = { t: "pct", a: node };
     }
     return node;
+  };
+
+  /** The arguments of a call, after its opening bracket. */
+  const parseArgs = (label: string): Node[] => {
+    const args: Node[] = [];
+    if (peek()?.type === ")") {
+      next();
+      return args;
+    }
+    for (;;) {
+      const n = peek();
+      if (n && (n.type === "," || n.type === ")")) args.push({ t: "empty" });
+      else args.push(parseExpr(0));
+      const s = next();
+      if (!s) throw new FormulaError(`Missing ) after ${label}`);
+      if (s.type === ")") break;
+      if (s.type !== ",") throw new FormulaError(`Unexpected "${s.text}"`);
+    }
+    return args;
   };
 
   const parsePrimary = (): Node => {
@@ -358,21 +397,7 @@ export function parseFormula(formula: string): Node {
       }
       case "func": {
         expect("(");
-        const args: Node[] = [];
-        if (peek()?.type === ")") {
-          next();
-          return { t: "fn", name: t.value as string, args };
-        }
-        for (;;) {
-          const n = peek();
-          if (n && (n.type === "," || n.type === ")")) args.push({ t: "empty" });
-          else args.push(parseExpr(0));
-          const s = next();
-          if (!s) throw new FormulaError(`Missing ) after ${t.text}(`);
-          if (s.type === ")") break;
-          if (s.type !== ",") throw new FormulaError(`Unexpected "${s.text}"`);
-        }
-        return { t: "fn", name: t.value as string, args };
+        return { t: "fn", name: t.value as string, args: parseArgs(`${t.text}(`) };
       }
       default:
         throw new FormulaError(`Unexpected "${t.text}"`);

@@ -13,7 +13,7 @@ const BLANK = "(Blanks)";
 function cellText(sh: Sheet, row: number, col: number) {
   const v = S.wb.value(sh, row, col);
   if (v === null || v === "") return BLANK;
-  return formatValue(v, S.wb.getCell(sh, row, col)?.s?.numFmt).text;
+  return formatValue(v, S.wb.numFmt(sh, row, col)).text;
 }
 
 /** Re-applies the filter's hidden values to the sheet's rows. */

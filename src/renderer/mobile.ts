@@ -1,4 +1,5 @@
 // Phone layout pieces: the top app bar, its overflow menu and the Android back button.
+import { showPane } from "./panels/pane";
 import { S } from "./state";
 import { COMMANDS, run } from "./commands";
 import { h, icon, popupMenu } from "./ui/dom";
@@ -70,6 +71,10 @@ export function handleBack(): boolean {
   }
   if (document.body.classList.contains("show-ai")) {
     toggleAiPane(false);
+    return true;
+  }
+  if (document.querySelector(".tool-pane.open")) {
+    showPane(null);
     return true;
   }
   if (isEditing()) {

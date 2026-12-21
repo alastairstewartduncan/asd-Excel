@@ -1,4 +1,5 @@
 // The AI Assistant pane: write and explain formulas, analyse, create and clean data, suggest charts.
+import { showPane } from "./pane";
 import { marked } from "marked";
 import { providerById } from "../../shared/providers";
 import { addr, normRange, rangeAddr, type Range } from "../engine/address";
@@ -16,7 +17,9 @@ Formulas use Excel syntax with commas between arguments, e.g. =SUMIFS(C2:C50,A2:
 Supported functions include SUM, AVERAGE, COUNT(A/IF/IFS), SUMIF(S), AVERAGEIF(S), MIN/MAX(IFS), IF, IFS, IFERROR, AND, OR, NOT, XOR, SWITCH,
 VLOOKUP, HLOOKUP, XLOOKUP, INDEX, MATCH, XMATCH, CHOOSE, FILTER, SORT, UNIQUE, SEQUENCE, TRANSPOSE, OFFSET, INDIRECT, ROUND(UP/DOWN), INT, MOD, ABS,
 SUMPRODUCT, RANK, MEDIAN, MODE, STDEV, VAR, PERCENTILE, QUARTILE, LARGE, SMALL, TEXT, LEFT, RIGHT, MID, LEN, FIND, SEARCH, SUBSTITUTE, TRIM, UPPER, LOWER, PROPER,
-CONCAT, TEXTJOIN, TEXTBEFORE, TEXTAFTER, VALUE, DATE, TODAY, NOW, YEAR, MONTH, DAY, WEEKDAY, EOMONTH, EDATE, DATEDIF, NETWORKDAYS, WORKDAY, PMT, FV, PV, NPV, IRR, RATE, NPER.
+CONCAT, TEXTJOIN, TEXTBEFORE, TEXTAFTER, VALUE, DATE, TODAY, NOW, YEAR, MONTH, DAY, WEEKDAY, EOMONTH, EDATE, DATEDIF, NETWORKDAYS, WORKDAY, PMT, FV, PV, NPV, IRR, RATE, NPER,
+LET, LAMBDA, MAP, REDUCE, SCAN, BYROW, BYCOL, MAKEARRAY, GROUPBY, PIVOTBY, SORTBY, TAKE, DROP, CHOOSECOLS, CHOOSEROWS, VSTACK, HSTACK, TOCOL, TOROW, WRAPROWS, WRAPCOLS, TEXTSPLIT, SUBTOTAL, AGGREGATE, TRIMRANGE, REGEXTEST, REGEXEXTRACT, REGEXREPLACE.
+Formulas that give several results spill into the cells below and to the right.
 Do not add a preamble or closing remark.`;
 
 type Mode = "formula" | "table" | "replace" | "answer" | "chart";
@@ -141,6 +144,7 @@ export function updateAiContext() {
 
 export function toggleAiPane(show?: boolean) {
   const on = show ?? !document.body.classList.contains("show-ai");
+  if (on) showPane(null);
   document.body.classList.toggle("show-ai", on);
   if (on) {
     updateProviderBadge();

@@ -110,6 +110,35 @@ check("AI assistant fills the screen", !!pane && pane.width >= 400, JSON.stringi
 await S(() => window.asd.handleBack());
 await page.screenshot({ path: path.join(out, "sheet.png") });
 
+await S(() => {
+  const { S: st, ops } = window.asd;
+  st.wb.transact("t", () => {
+    const sh = st.wb.addSheet("Phone");
+    [["Region", "Sales", "Status"], ["North", 10, null], ["South", 20, null], ["North", 5, null]].forEach((l, r) => l.forEach((v, c) => st.wb.setContent(sh, r, c, v)));
+    sh.validations.push({ id: "v1", range: "C2:C4", type: "list", op: "between", a: "Open,Done", allowBlank: true, strict: "stop" });
+    sh.sparklines.push({ id: "s1", type: "column", cell: "D2", range: "B2:B4", color: "#107c41" });
+    st.wb.active = st.wb.sheets.indexOf(sh);
+  });
+  void ops;
+  st.zoom = 1;
+  st.sel = { active: { row: 1, col: 2 }, ranges: [{ r1: 1, c1: 2, r2: 1, c2: 2 }] };
+  st.refresh();
+});
+await page.waitForTimeout(200);
+await S(() => window.asd.run("data.pick"));
+await page.waitForTimeout(100);
+await page.screenshot({ path: path.join(out, "dropdown.png") });
+await page.locator(".pick-list .popup-item", { hasText: "Done" }).tap();
+check("Drop-down list works by touch", (await S(() => window.asd.S.wb.value(window.asd.S.wb.sheet, 1, 2))) === "Done");
+await S(() => { window.asd.S.sel = { active: { row: 1, col: 0 }, ranges: [{ r1: 1, c1: 0, r2: 1, c2: 0 }] }; window.asd.run("ins.pivot"); });
+await page.waitForSelector("#pivot-pane.open");
+await page.waitForTimeout(200);
+await page.screenshot({ path: path.join(out, "pivot-pane.png") });
+await S(() => window.asd.handleBack());
+await page.waitForTimeout(200);
+check("Back closes the pivot pane and shows the table", (await page.locator(".tool-pane.open").count()) === 0 && (await S(() => window.asd.S.wb.value(window.asd.S.wb.sheet, 5, 1))) === 35);
+await page.screenshot({ path: path.join(out, "pivot-table.png") });
+
 check("No errors in the console", errors.length === 0, errors.join(" | "));
 await browser.close();
 server.close();
