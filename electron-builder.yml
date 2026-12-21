@@ -1,0 +1,56 @@
+appId: uk.co.aduncan.asdexcel
+productName: A.S.D Excel
+copyright: Copyright © 2026 Alastair Duncan
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+asar: true
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  artifactName: ASD-Excel-${version}-${arch}.${ext}
+# Installed copies check GitHub releases for updates (electron-updater).
+publish:
+  provider: github
+  owner: alastairstewartduncan
+  repo: asd-Excel
+  releaseType: release
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  license: build/license.txt
+  include: build/installer.nsh
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: A.S.D Excel
+  uninstallDisplayName: A.S.D Excel
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  artifactName: ASD-Excel-Setup-${version}.${ext}
+portable:
+  artifactName: ASD-Excel-Portable-${version}.${ext}
+fileAssociations:
+  - ext: xlsx
+    name: Excel Workbook
+    description: Microsoft Excel workbook
+    role: Editor
+  - ext: csv
+    name: CSV File
+    description: Comma separated values
+    role: Editor

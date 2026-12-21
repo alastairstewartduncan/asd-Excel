@@ -1,0 +1,16 @@
+A.S.D Excel
+Copyright (c) 2026 Alastair Duncan. All rights reserved.
+
+By installing or using A.S.D Excel ("the Software") you agree to these terms.
+
+1. You may install and use the Software on your own computers.
+
+2. The Software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement. In no event shall the author be liable for any claim, damages or other liability arising from the use of the Software. Check important calculations independently.
+
+3. AI features. If you turn on the AI assistant, the data you send to it is processed by the AI service you choose under their terms and privacy policy. If you use a local model (Ollama or LM Studio), your data stays on your computer. The AI features are off until you set them up.
+
+4. Your workbooks belong to you. The Software does not collect or send your workbooks anywhere except to the AI service you choose.
+
+5. The Software includes open-source components (including Electron, Chromium, ExcelJS, JSZip, marked and Lucide icons), each under its own licence. Their licence texts are included in the installation folder.
+
+Microsoft and Excel are trademarks of Microsoft Corporation. This Software is not affiliated with or endorsed by Microsoft.
