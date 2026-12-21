@@ -93,7 +93,12 @@ export function updateFormulaBar() {
   }
   if (!editing) {
     const cell = S.wb.getCell(S.wb.sheet, a.row, a.col);
-    barInput.value = cell?.f !== undefined ? "=" + cell.f : editText(cell?.v, cell?.s?.numFmt);
+    // A cell filled by a formula elsewhere shows that formula in grey: it can only be changed where it was typed.
+    const from = cell?.f === undefined && cell?.v === undefined ? S.wb.spillAt(S.wb.sheet, a.row, a.col) : null;
+    const source = from && S.wb.getCell(S.wb.sheet, from.row, from.col)?.f;
+    barInput.value = source ? "=" + source : cell?.f !== undefined ? "=" + cell.f : editText(cell?.v, cell?.s?.numFmt);
+    barInput.classList.toggle("spilled", !!source);
+    barInput.title = from && source ? `This value comes from the formula in ${addr(from.row, from.col)}` : "";
     autoGrowBar();
   }
 }
@@ -138,6 +143,7 @@ export function startEdit(initial?: string, mode: "enter" | "edit" = "edit", tar
   const { row, col } = S.sel.active;
   const cell = S.wb.getCell(S.wb.sheet, row, col);
   if (cell?.s && S.wb.sheet && isLockedForEdit()) return;
+  barInput.classList.remove("spilled");
   editing = { row, col, sheetId: S.wb.sheet.id, mode };
   const text = initial ?? (cell?.f !== undefined ? "=" + cell.f : editText(cell?.v, cell?.s?.numFmt));
   scrollToCell(row, col);

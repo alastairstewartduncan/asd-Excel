@@ -59,6 +59,16 @@ export interface Chart {
   seriesInColumns: boolean;
   stacked?: boolean;
   colors?: string[];
+  /** Exact source of each series, for charts whose data isn't one block (from Excel files). */
+  series?: ChartSeries[];
+}
+
+/** References are in A1 text and always include the sheet name. */
+export interface ChartSeries {
+  name?: string;
+  nameRef?: string;
+  cats?: string;
+  vals: string;
 }
 
 export type CondRule =
@@ -67,7 +77,43 @@ export type CondRule =
   | { id: string; range: string; type: "top" | "bottom"; n: number; percent?: boolean; style: CellStyle }
   | { id: string; range: string; type: "aboveAvg" | "belowAvg" | "duplicate" | "unique" | "blank" | "error"; style: CellStyle }
   | { id: string; range: string; type: "dataBar"; color: string }
-  | { id: string; range: string; type: "colorScale"; colors: string[] };
+  | { id: string; range: string; type: "colorScale"; colors: string[] }
+  /** A formula, written for the top-left cell of the range, that is true for the cells to format. */
+  | { id: string; range: string; type: "formula"; formula: string; style: CellStyle }
+  | { id: string; range: string; type: "icons"; set: IconSet; reverse?: boolean };
+
+export type IconSet = "3Arrows" | "3TrafficLights1" | "3Symbols2" | "3Flags" | "4Arrows" | "4Rating" | "5Arrows" | "5Quarters";
+
+export type ValidationOp = "between" | "notBetween" | "equal" | "notEqual" | "greaterThan" | "lessThan" | "greaterThanOrEqual" | "lessThanOrEqual";
+
+/** A rule for what can be typed in some cells. */
+export interface Validation {
+  id: string;
+  range: string;
+  type: "list" | "whole" | "decimal" | "date" | "time" | "textLength" | "custom";
+  op: ValidationOp;
+  /** A value, or "=" and a formula. For lists: "a,b,c" or "=A1:A10". For custom: "=" and a formula. */
+  a: string;
+  b?: string;
+  allowBlank: boolean;
+  /** What happens with other entries: refuse them, ask, or just say. */
+  strict: "stop" | "warning" | "information";
+  errorTitle?: string;
+  errorText?: string;
+  promptTitle?: string;
+  promptText?: string;
+}
+
+/** A tiny chart inside one cell. */
+export interface Sparkline {
+  id: string;
+  type: "line" | "column" | "winloss";
+  /** The cell it's drawn in. */
+  cell: string;
+  /** Its numbers, e.g. "B2:G2" (with a sheet name when they're on another sheet). */
+  range: string;
+  color: string;
+}
 
 export interface FilterState {
   /** The filtered table, including its header row. */
@@ -102,6 +148,10 @@ export interface Sheet {
   tabColor?: string;
   charts: Chart[];
   cond: CondRule[];
+  validations: Validation[];
+  sparklines: Sparkline[];
+  /** "very" can only be shown again from Excel's own editor, or from this app. */
+  hidden?: "hidden" | "very";
   filter?: FilterState;
   print: SheetPrint;
   /** Default column width in pixels. */
@@ -129,6 +179,8 @@ export function newSheet(name: string, page?: PageSetup): Sheet {
     showGrid: true,
     charts: [],
     cond: [],
+    validations: [],
+    sparklines: [],
     print: {
       size: page?.size ?? "A4",
       orientation: page?.orientation ?? "portrait",
@@ -156,6 +208,8 @@ function cloneSheet(s: Sheet): Sheet {
     freeze: { ...s.freeze },
     charts: s.charts.map((c) => ({ ...c })),
     cond: s.cond.map((c) => ({ ...c })),
+    validations: s.validations.map((v) => ({ ...v })),
+    sparklines: s.sparklines.map((v) => ({ ...v })),
     filter: s.filter ? { ...s.filter, range: { ...s.filter.range }, hidden: { ...s.filter.hidden } } : undefined,
     print: { ...s.print, margins: { ...s.print.margins } },
   };
@@ -193,7 +247,8 @@ function noise(seed: number, sheetId: string, row: number, col: number, call: nu
 }
 
 const spillTest = new Map<string, boolean>();
-function mightSpill(formula: string): boolean {
+/** Whether a formula could give several values. */
+export function mightSpill(formula: string): boolean {
   let hit = spillTest.get(formula);
   if (hit === undefined) {
     try {
@@ -243,6 +298,8 @@ export class Workbook {
   names = new Map<string, string>();
   props: { title?: string; author?: string; created?: string } = {};
   opts: WorkbookOptions;
+  /** Things in the opened file that the app can't keep, in plain words. */
+  lost: string[] = [];
 
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
@@ -796,17 +853,18 @@ export class Workbook {
     const old = sheet.name;
     sheet.name = name;
     // Update references to the sheet in every formula.
-    this.rewriteAll((f) => transformRefs(f, (r) => {
+    this.rewriteAll(() => (r) => {
       if (r.sheet !== undefined && r.sheet.toLowerCase() === old.toLowerCase()) r.sheet = name;
       return r;
-    }));
+    });
   }
 
   deleteSheet(index: number) {
     this.assertTx();
     const [gone] = this.sheets.splice(index, 1);
-    this.rewriteAll((f) => transformRefs(f, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === gone.name.toLowerCase() ? null : r)));
+    this.rewriteAll(() => (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === gone.name.toLowerCase() ? null : r));
     this.active = Math.max(0, Math.min(this.active, this.sheets.length - 1));
+    this.showActive();
   }
 
   duplicateSheet(index: number): Sheet {
@@ -815,6 +873,7 @@ export class Workbook {
     const copy = cloneSheet(src);
     copy.id = uid("s");
     copy.charts = copy.charts.map((c) => ({ ...c, id: uid("ch") }));
+    copy.hidden = undefined;
     let n = 2;
     while (this.sheetByName(`${src.name} (${n})`)) n++;
     copy.name = `${src.name} (${n})`;
@@ -830,16 +889,46 @@ export class Workbook {
     this.active = this.sheets.findIndex((x) => x.id === activeId);
   }
 
-  private rewriteAll(fn: (f: string) => string, only?: (sheet: Sheet) => boolean) {
+  /** Makes sure the sheet in front isn't a hidden one. */
+  showActive() {
+    if (!this.sheet?.hidden) return;
+    const near = this.sheets.map((s, i) => ({ s, i })).filter((x) => !x.s.hidden).sort((a, b) => Math.abs(a.i - this.active) - Math.abs(b.i - this.active))[0];
+    if (near) this.active = near.i;
+    else this.sheet.hidden = undefined;
+  }
+
+  /**
+   * Rewrites the references in everything that has them: formulas, names, conditional formats, data rules,
+   * charts and sparklines. fn gets the sheet that holds the reference and returns how to change one.
+   */
+  private rewriteAll(fn: (holder: Sheet) => (r: RefInfo) => RefInfo | null, nameSheet: Sheet = this.sheets[0]) {
+    const lost = (t: string) => t.includes("#REF!");
     for (const s of this.sheets) {
-      if (only && !only(s)) continue;
+      const change = fn(s);
+      const fix = (text: string) => transformRefs(text, change);
+      const fixEntry = (text: string) => (text.startsWith("=") ? "=" + fix(text.slice(1)) : text);
       for (const [k, c] of s.cells) {
         if (c.f === undefined) continue;
-        const f = fn(c.f);
+        const f = fix(c.f);
         if (f !== c.f) s.cells.set(k, { ...c, f });
       }
+      s.cond = s.cond.map((c) => {
+        const out = { ...c, range: fix(c.range) };
+        if (out.type === "formula") out.formula = fix(out.formula);
+        if (out.type === "cell") {
+          out.a = fixEntry(out.a);
+          if (out.b !== undefined) out.b = fixEntry(out.b);
+        }
+        return out;
+      }).filter((c) => !lost(c.range));
+      s.validations = s.validations.map((v) => ({ ...v, range: fix(v.range), a: fixEntry(v.a), b: v.b === undefined ? undefined : fixEntry(v.b) })).filter((v) => !lost(v.range));
+      s.sparklines = s.sparklines.map((v) => ({ ...v, cell: fix(v.cell), range: fix(v.range) })).filter((v) => !lost(v.cell) && !lost(v.range));
+      s.charts = s.charts.map((c) => {
+        const series = c.series?.map((x) => ({ ...x, nameRef: x.nameRef && fix(x.nameRef), cats: x.cats && fix(x.cats), vals: fix(x.vals) })).filter((x) => !lost(x.vals));
+        return { ...c, range: fix(c.range), ...(series ? { series } : {}) };
+      });
     }
-    for (const [n, d] of this.names) this.names.set(n, fn(d));
+    if (nameSheet) for (const [n, d] of this.names) this.names.set(n, transformRefs(d, fn(nameSheet)));
   }
 
   // ---------- insert / delete rows and columns ----------
@@ -903,28 +992,46 @@ export class Workbook {
       if (r) sheet.filter.range = r;
       else sheet.filter = undefined;
     }
-    // Formulas everywhere that refer to this sheet
-    const adjust = (formulaSheet: Sheet) => (r: RefInfo): RefInfo | null => {
-      const target = r.sheet ?? formulaSheet.name;
-      if (target.toLowerCase() !== sheet.name.toLowerCase()) return r;
+    // References to this sheet, wherever they are
+    this.adjustRefs(sheet, (r) => {
       if ((isRow && r.kind === "cols") || (!isRow && r.kind === "rows")) return r;
       const out = adjustRange({ r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }, isRow, at, delta);
-      if (!out) return null;
-      return { ...r, ...out };
-    };
-    for (const s of this.sheets) {
-      const fn = adjust(s);
-      for (const [k, c] of s.cells) {
-        if (c.f === undefined) continue;
-        const f = transformRefs(c.f, fn);
-        if (f !== c.f) s.cells.set(k, { ...c, f });
-      }
+      return out && { ...r, ...out };
+    });
+  }
+
+  /** Changes every reference to cells on one sheet. */
+  private adjustRefs(sheet: Sheet, fn: (r: RefInfo) => RefInfo | null) {
+    const name = sheet.name.toLowerCase();
+    this.rewriteAll((holder) => (r) => ((r.sheet ?? holder.name).toLowerCase() === name ? fn(r) : r), sheet);
+  }
+
+  /** Inserts or deletes a block of cells, moving the cells below it or to its right. References follow. */
+  shiftBlock(sheet: Sheet, block: Range, dir: "down" | "right" | "up" | "left") {
+    this.assertTx();
+    const b = normRange(block);
+    const isRow = dir === "down" || dir === "up";
+    const size = isRow ? b.r2 - b.r1 + 1 : b.c2 - b.c1 + 1;
+    const delta = dir === "down" || dir === "right" ? size : -size;
+    const at = isRow ? b.r1 : b.c1;
+    /** Whether a range lies wholly within the columns (or rows) that move. */
+    const inLane = (r: Range) => (isRow ? r.c1 >= b.c1 && r.c2 <= b.c2 : r.r1 >= b.r1 && r.r2 <= b.r2);
+    const cells = new Map<number, Cell>();
+    for (const [k, c] of sheet.cells) {
+      const { row, col } = unkey(k);
+      const here = { r1: row, c1: col, r2: row, c2: col };
+      const to = inLane(here) ? adjustRange(here, isRow, at, delta) : here;
+      if (to && to.r1 < MAX_ROWS && to.c1 < MAX_COLS) cells.set(key(to.r1, to.c1), c);
     }
-    for (const [n, d] of this.names) this.names.set(n, transformRefs(d, adjust(sheet)));
-    // Conditional formats and charts keep their ranges in A1 text.
-    const fixText = (text: string) => transformRefs(text, adjust(sheet));
-    sheet.cond = sheet.cond.map((c) => ({ ...c, range: fixText(c.range) })).filter((c) => !c.range.includes("#REF!"));
-    sheet.charts = sheet.charts.map((c) => ({ ...c, range: fixText(c.range) }));
+    sheet.cells = cells;
+    sheet.merges = sheet.merges
+      .map((m) => (inLane(m) ? adjustRange(m, isRow, at, delta) : m))
+      .filter((m): m is Range => !!m && (m.r1 !== m.r2 || m.c1 !== m.c2));
+    this.adjustRefs(sheet, (r) => {
+      if (!inLane(r)) return r;
+      const out = adjustRange({ r1: r.r1, c1: r.c1, r2: r.r2, c2: r.c2 }, isRow, at, delta);
+      return out && { ...r, ...out };
+    });
   }
 
   // ---------- sorting ----------

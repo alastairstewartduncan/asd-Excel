@@ -1,14 +1,15 @@
 // Charts: drawn as SVG from a range on the sheet, floating over the grid (move, resize, edit).
 import { normRange, parseRange, rangeAddr, type Range } from "../engine/address";
 import { formatValue } from "../engine/format";
-import { isErr } from "../engine/values";
+import { isErr, type Value } from "../engine/values";
 import { uid, type Chart, type ChartType, type Sheet } from "../engine/workbook";
+import { PALETTE, chartSeries, type CellsRef } from "./chartrefs";
 import { S, curRange } from "../state";
 import { h, icon, openDialog, toast } from "../ui/dom";
 import { colX, getView, gridHooks, hostEl, rowY, type View } from "../grid/grid";
 import { currentRegion } from "../grid/select";
 
-export const PALETTE = ["#4472c4", "#ed7d31", "#a5a5a5", "#ffc000", "#5b9bd5", "#70ad47", "#264478", "#9e480e", "#636363", "#997300"];
+export { PALETTE };
 
 export const CHART_TYPES: { type: ChartType; label: string; icon: string }[] = [
   { type: "column", label: "Column", icon: "ChartColumn" },
@@ -32,48 +33,29 @@ interface ChartData {
   series: Series[];
 }
 
-/** Reads categories and series from the chart's range. */
+/** Reads the categories and series a chart draws. */
 export function chartData(sh: Sheet, c: Chart): ChartData {
-  const r = parseRange(c.range);
-  if (!r) return { categories: [], series: [] };
   const wb = S.wb;
-  const used = wb.used(sh);
-  const rr: Range = { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, Math.max(r.r1, used.rows - 1)), c2: Math.min(r.c2, Math.max(r.c1, used.cols - 1)) };
-  const get = (row: number, col: number) => wb.value(sh, row, col);
-  const fmtOf = (row: number, col: number) => wb.getCell(sh, row, col)?.s?.numFmt;
-  // Transpose so "lines" always run down the rows.
-  const rows = rr.r2 - rr.r1 + 1;
-  const cols = rr.c2 - rr.c1 + 1;
-  const at = (i: number, j: number) => (c.seriesInColumns ? get(rr.r1 + i, rr.c1 + j) : get(rr.r1 + j, rr.c1 + i));
-  const fmtAt = (i: number, j: number) => (c.seriesInColumns ? fmtOf(rr.r1 + i, rr.c1 + j) : fmtOf(rr.r1 + j, rr.c1 + i));
-  const n = c.seriesInColumns ? rows : cols; // points
-  const m = c.seriesInColumns ? cols : rows; // series (+ category column)
-  const isText = (v: unknown) => typeof v === "string";
-  // A header line when the first point of the value columns is text.
-  let hasHeader = false;
-  for (let j = 0; j < m; j++) if (isText(at(0, j)) && j > 0) hasHeader = true;
-  if (m === 1 && isText(at(0, 0))) hasHeader = true;
-  // A category column when the first column holds text (or dates), or there are several columns and it's not numeric data.
-  const firstColText = Array.from({ length: n - (hasHeader ? 1 : 0) }, (_, i) => at(i + (hasHeader ? 1 : 0), 0)).some(isText);
-  const firstColDate = /d|y/.test(fmtAt(hasHeader ? 1 : 0, 0) ?? "") && !/0\.0/.test(fmtAt(hasHeader ? 1 : 0, 0) ?? "");
-  const hasCats = m > 1 && (firstColText || firstColDate || (c.type === "scatter"));
-  const start = hasHeader ? 1 : 0;
-  const categories: string[] = [];
-  for (let i = start; i < n; i++) {
-    const v = hasCats ? at(i, 0) : null;
-    categories.push(hasCats ? formatValue(v, fmtAt(i, 0)).text : String(i - start + 1));
-  }
-  const series: Series[] = [];
-  for (let j = hasCats ? 1 : 0; j < m; j++) {
-    const name = hasHeader ? formatValue(at(0, j), undefined).text || `Series ${series.length + 1}` : `Series ${series.length + 1}`;
-    const values: (number | null)[] = [];
-    for (let i = start; i < n; i++) {
-      const v = at(i, j);
-      values.push(typeof v === "number" ? v : null);
-    }
-    series.push({ name, values, fmt: fmtAt(start, j) });
-  }
-  const xs = c.type === "scatter" && hasCats ? Array.from({ length: n - start }, (_, i) => { const v = at(i + start, 0); return typeof v === "number" ? v : null; }) : undefined;
+  const refs = chartSeries(wb, sh, c);
+  if (!refs.length) return { categories: [], series: [] };
+  const cells = <T>(ref: CellsRef | undefined, fn: (v: Value, fmt: string | undefined) => T): T[] => {
+    const out: T[] = [];
+    if (!ref) return out;
+    const { r1, c1, r2, c2 } = ref.range;
+    for (let row = r1; row <= r2; row++) for (let col = c1; col <= c2; col++) out.push(fn(wb.value(ref.sheet, row, col), wb.numFmt(ref.sheet, row, col)));
+    return out;
+  };
+  const text = (v: Value, fmt: string | undefined) => formatValue(v, fmt).text;
+  const number = (v: Value) => (typeof v === "number" ? v : null);
+  const series = refs.map((s, i): Series => ({
+    name: s.name ?? (cells(s.nameRef, text).join(" ") || `Series ${i + 1}`),
+    values: cells(s.vals, number),
+    fmt: wb.numFmt(s.vals.sheet, s.vals.range.r1, s.vals.range.c1),
+  }));
+  const points = series.reduce((n, s) => Math.max(n, s.values.length), 0);
+  const named = cells(refs.find((s) => s.cats)?.cats, text);
+  const categories = Array.from({ length: points }, (_, i) => named[i] ?? String(i + 1));
+  const xs = c.type === "scatter" && refs[0].cats ? cells(refs[0].cats, number) : undefined;
   return { categories, series, xs };
 }
 
@@ -162,16 +144,18 @@ export function chartSvg(sh: Sheet, c: Chart, w = c.w, hgt = c.h): string {
     // Axes
     const all = d.series.flatMap((s) => s.values).filter((v): v is number => v !== null);
     const stacked = !!c.stacked && (c.type === "column" || c.type === "bar" || c.type === "area");
-    let min = Math.min(0, ...all);
-    let max = Math.max(0, ...all);
+    const lowest = all.reduce((a, b) => Math.min(a, b), Infinity);
+    const highest = all.reduce((a, b) => Math.max(a, b), -Infinity);
+    let min = Math.min(0, lowest);
+    let max = Math.max(0, highest);
     if (stacked) {
       const sums = d.categories.map((_, i) => d.series.reduce((a, s) => a + Math.max(0, s.values[i] ?? 0), 0));
       const negs = d.categories.map((_, i) => d.series.reduce((a, s) => a + Math.min(0, s.values[i] ?? 0), 0));
       max = Math.max(0, ...sums);
       min = Math.min(0, ...negs);
     }
-    if ((c.type === "line" || c.type === "scatter") && all.length && Math.min(...all) > 0 && Math.min(...all) > (Math.max(...all) - Math.min(...all)) * 2) {
-      min = Math.min(...all);
+    if ((c.type === "line" || c.type === "scatter") && all.length && lowest > 0 && lowest > (highest - lowest) * 2) {
+      min = lowest;
     }
     const t = niceTicks(min, max);
     const horizontal = c.type === "bar";
@@ -565,7 +549,9 @@ function chartDialog(existing: Chart | null, range: string) {
   const types = h("div", { class: "chart-types" }, ...CHART_TYPES.map((t) => h("button", { class: "chart-type" + (t.type === type ? " active" : ""), "data-type": t.type, onclick: () => { type = t.type; types.querySelectorAll(".chart-type").forEach((b) => b.classList.toggle("active", (b as HTMLElement).dataset.type === type)); update(); } }, icon(t.icon, 22), h("span", {}, t.label))));
   const draft = (): Chart => ({
     id: existing?.id ?? "preview", type, range: rangeIn.value.trim().replace(/\$/g, ""), title: title.value, x: 0, y: 0, w: 440, h: 250,
-    legend: legend.checked, seriesInColumns: byCols.value === "cols", stacked: stacked.checked,
+    legend: legend.checked, seriesInColumns: byCols.value === "cols", stacked: stacked.checked, colors: existing?.colors,
+    // A chart from Excel keeps its own series until another range is typed.
+    series: existing?.series && rangeIn.value.trim() === existing.range ? existing.series : undefined,
   });
   const update = () => {
     preview.innerHTML = parseRange(rangeIn.value) ? chartSvg(S.wb.sheet, draft(), 440, 250) : `<div class="muted" style="padding:40px;text-align:center">Type a range such as A1:C12</div>`;
@@ -595,7 +581,7 @@ function chartDialog(existing: Chart | null, range: string) {
     if (existing) {
       S.wb.transact("Edit Chart", () => {
         const c = findChart(existing.id);
-        if (c) Object.assign(c, { type: dr.type, range: dr.range, title: dr.title, legend: dr.legend, seriesInColumns: dr.seriesInColumns, stacked: dr.stacked });
+        if (c) Object.assign(c, { type: dr.type, range: dr.range, title: dr.title, legend: dr.legend, seriesInColumns: dr.seriesInColumns, stacked: dr.stacked, series: dr.series });
       });
     } else insertChart(dr.type, { range: dr.range, title: dr.title, legend: dr.legend, seriesInColumns: dr.seriesInColumns, stacked: dr.stacked });
   });

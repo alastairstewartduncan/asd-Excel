@@ -340,10 +340,9 @@ export function autofitCols(cols: number[], inTx = false) {
     for (const c of cols) {
       let w = 0;
       for (let r = 0; r < used.rows; r++) {
-        const cell = sh.cells.get(key(r, c));
-        if (!cell || (cell.v === undefined && cell.f === undefined)) continue;
-        if (wb().mergeAt(sh, r, c)) continue;
-        w = Math.max(w, measureCellWidth(cell, wb().value(sh, r, c)));
+        if (!wb().hasContent(sh, r, c) || wb().mergeAt(sh, r, c)) continue;
+        const cell = sh.cells.get(key(r, c)) ?? {};
+        w = Math.max(w, measureCellWidth({ ...cell, s: { ...cell.s, numFmt: wb().numFmt(sh, r, c) } }, wb().value(sh, r, c)));
       }
       if (w) sh.colWidths.set(c, Math.min(800, Math.max(20, w)));
       else sh.colWidths.delete(c);
@@ -471,7 +470,7 @@ export function autoSum(fn = "SUM") {
       wb().setContent(sh, r.r1, r.c2 + 1, null, `${fn}(${rangeAddr(r)})`);
     } else {
       for (let c = r.c1; c <= r.c2; c++) {
-        const lastEmpty = wb().getCell(sh, r.r2, c)?.v === undefined && wb().getCell(sh, r.r2, c)?.f === undefined;
+        const lastEmpty = !wb().hasContent(sh, r.r2, c);
         const targetRow = lastEmpty ? r.r2 : r.r2 + 1;
         const src = { r1: r.r1, c1: c, r2: targetRow - 1, c2: c };
         wb().setContent(sh, targetRow, c, null, `${fn}(${rangeAddr(src)})`);
@@ -486,6 +485,8 @@ interface ClipData {
   sheetId: string;
   range: Range;
   cells: (Cell | undefined)[][];
+  /** What the cells showed when they were copied. */
+  values: Value[][];
   text: string;
   cut: boolean;
   colWidths: (number | undefined)[];
@@ -510,18 +511,25 @@ export function copySelection(cut: boolean, e?: ClipboardEvent) {
   const r = selectedRanges()[0];
   const sh = sheet();
   const cells: (Cell | undefined)[][] = [];
+  const values: Value[][] = [];
   const lines: string[] = [];
   let html = `<table style="border-collapse:collapse">`;
   for (let row = r.r1; row <= r.r2; row++) {
     if (sh.hiddenRows.has(row) && !cut) continue;
     const line: (Cell | undefined)[] = [];
+    const vals: Value[] = [];
     const texts: string[] = [];
     html += "<tr>";
     for (let col = r.c1; col <= r.c2; col++) {
-      const c = wb().getCell(sh, row, col);
-      line.push(c);
+      let c = wb().getCell(sh, row, col);
       const v = wb().value(sh, row, col);
-      const t = formatValue(v, c?.s?.numFmt).text;
+      const fmt = wb().numFmt(sh, row, col);
+      const from = c?.f === undefined && c?.v === undefined ? wb().spillAt(sh, row, col) : null;
+      // A value that came from a formula outside the copied block is copied as a value.
+      if (from && !cut && (from.row < r.r1 || from.col < r.c1)) c = { ...c, v: v instanceof CellError ? v.code : v, s: fmt ? { ...c?.s, numFmt: fmt } : c?.s };
+      line.push(c);
+      vals.push(v);
+      const t = formatValue(v, fmt).text;
       texts.push(tsvEscape(t));
       const st = c?.s;
       const css = [st?.bold && "font-weight:bold", st?.italic && "font-style:italic", st?.color && `color:${st.color}`, st?.fill && `background:${st.fill}`, st?.align && `text-align:${st.align}`].filter(Boolean).join(";");
@@ -529,11 +537,12 @@ export function copySelection(cut: boolean, e?: ClipboardEvent) {
     }
     html += "</tr>";
     cells.push(line);
+    values.push(vals);
     lines.push(texts.join("\t"));
   }
   html += "</table>";
   const text = lines.join("\r\n") + "\r\n";
-  clipData = { sheetId: sh.id, range: r, cells, text, cut, colWidths: Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => sh.colWidths.get(r.c1 + i)) };
+  clipData = { sheetId: sh.id, range: r, cells, values, text, cut, colWidths: Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => sh.colWidths.get(r.c1 + i)) };
   S.clip = { sheetId: sh.id, range: r, cut };
   if (e?.clipboardData) {
     e.clipboardData.setData("text/plain", text);
@@ -598,8 +607,8 @@ function pasteInternal(c: ClipData, mode: PasteMode) {
           const moved = src?.f !== undefined ? (c.cut ? src.f : offsetFormula(src.f, dr, dc)) : undefined;
           switch (mode) {
             case "values": {
-              const v = srcSheet && src?.f !== undefined ? wb().value(srcSheet, c.range.r1 + r, c.range.c1 + col) : src?.v;
-              next = { ...cur, v: v instanceof CellError ? v.code : (v as Cell["v"]), f: undefined };
+              const v = c.values[r][col];
+              next = { ...cur, v: v instanceof CellError ? v.code : v, f: undefined };
               break;
             }
             case "formulas":
@@ -859,6 +868,10 @@ export function selectionStats(): { sum: number; count: number; numCount: number
         const { row, col } = unkey(k);
         if (row < r.r1 || row > r.r2 || col < r.c1 || col > r.c2) continue;
         tally(wb().value(sh, row, col));
+      }
+      for (const [k, x] of wb().spillMap(sh) ?? []) {
+        const { row, col } = unkey(k);
+        if (k !== x.anchor && !sh.cells.has(k) && row >= r.r1 && row <= r.r2 && col >= r.c1 && col <= r.c2) tally(x.v);
       }
       continue;
     }

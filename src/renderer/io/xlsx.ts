@@ -1,21 +1,20 @@
-// Reading and writing Excel workbooks (.xlsx) with ExcelJS. Charts, which ExcelJS can't write,
-// travel in a small extra part of the file (asd/charts.json) that Excel ignores.
+// Reading and writing Excel workbooks (.xlsx) with ExcelJS. What ExcelJS doesn't cover (charts, data rules,
+// sparklines, spilling formulas and names) is read and written by xlsxparts.ts.
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { colIndex, key, parseRange, rangeAddr, unkey } from "../engine/address";
-import { tokenize } from "../engine/parser";
+import { inRange, key, parseRange, rangeAddr, unkey, type Range } from "../engine/address";
+import { usesArrayFn } from "../engine/evaluator";
+import { parseFormula } from "../engine/parser";
 import { CellError, isErr, type Scalar } from "../engine/values";
-import { Workbook, newSheet, uid, type BorderSide, type Cell, type CellStyle, type Chart, type CondRule, type Sheet } from "../engine/workbook";
+import { Workbook, mightSpill, newSheet, uid, type BorderSide, type Cell, type CellStyle, type Chart, type CondRule, type IconSet, type Sheet } from "../engine/workbook";
+import { asBlock } from "../features/chartrefs";
+import { ICON_SETS, iconCount } from "../features/icons";
+import { fromExcel, toExcel, withoutTables } from "./formulatext";
+import { addParts, placeChart, readParts, type CondXml } from "./xlsxparts";
 import type { PaperSize } from "../../shared/types";
 
-const CHARTS_PART = "asd/charts.json";
-
-// Functions Excel stores with a "_xlfn." prefix.
-const XLFN = new Set([
-  "XLOOKUP", "XMATCH", "IFS", "SWITCH", "CONCAT", "TEXTJOIN", "MAXIFS", "MINIFS", "UNIQUE", "TEXTBEFORE", "TEXTAFTER", "IFNA",
-  "STDEV.S", "STDEV.P", "VAR.S", "VAR.P", "MODE.SNGL", "RANK.EQ", "PERCENTILE.INC", "PERCENTILE.EXC", "QUARTILE.INC", "FORECAST.LINEAR",
-  "CEILING.MATH", "FLOOR.MATH", "DAYS", "ISOWEEKNUM", "NUMBERVALUE", "UNICHAR", "XOR", "AGGREGATE", "ISFORMULA",
-]);
+/** Where versions before 0.3 kept their charts. */
+const OLD_CHARTS_PART = "asd/charts.json";
 
 const THEME = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47"];
 const INDEXED: Record<number, string> = { 8: "000000", 9: "FFFFFF", 10: "FF0000", 11: "00FF00", 12: "0000FF", 13: "FFFF00", 14: "FF00FF", 15: "00FFFF", 64: "000000" };
@@ -43,20 +42,6 @@ function colorFrom(c: XColor | undefined): string | undefined {
 }
 
 const argb = (hex: string) => ({ argb: "FF" + hex.replace("#", "").toUpperCase() });
-
-function stripXlfn(f: string) {
-  return f.replace(/_xlfn\.|_xlws\./gi, "");
-}
-
-function addXlfn(f: string) {
-  try {
-    let out = "";
-    for (const t of tokenize(f)) out += t.type === "func" && XLFN.has(String(t.value)) ? `_xlfn.${t.text}` : t.text;
-    return out;
-  } catch {
-    return f;
-  }
-}
 
 // ---------- read ----------
 
@@ -121,11 +106,18 @@ function readStyle(cell: ExcelJS.Cell): CellStyle | undefined {
   return Object.keys(s).length ? s : undefined;
 }
 
-function readCond(ws: ExcelJS.Worksheet): CondRule[] {
-  const out: CondRule[] = [];
+/** The text a "contains", "begins" or "ends" rule looks for, or null when it comes from another cell. */
+function ruleText(raw: CondXml | undefined, formula: string | undefined): string | null {
+  if (raw?.text !== undefined) return raw.text;
+  const m = /"((?:[^"]|"")*)"/.exec(formula ?? "");
+  return m ? m[1].replace(/""/g, '"') : null;
+}
+
+function readCond(ws: ExcelJS.Worksheet, raw: Map<number, CondXml>, lost: Set<string>): CondRule[] {
+  const out: { priority: number; rule: CondRule }[] = [];
   const list = (ws as unknown as { conditionalFormattings?: { ref: string; rules: Record<string, unknown>[] }[] }).conditionalFormattings ?? [];
   for (const cf of list) {
-    const range = cf.ref.split(" ")[0];
+    const range = cf.ref;
     for (const r of cf.rules) {
       const st = r.style as { font?: { color?: XColor; bold?: boolean }; fill?: { bgColor?: XColor; fgColor?: XColor } } | undefined;
       const style: CellStyle = {};
@@ -136,44 +128,84 @@ function readCond(ws: ExcelJS.Worksheet): CondRule[] {
       if (bg) style.fill = bg;
       const id = uid("cf");
       const formulae = (r.formulae as string[] | undefined) ?? [];
-      switch (r.type) {
+      const priority = Number(r.priority ?? 0);
+      const x = raw.get(priority);
+      const type = x?.type ?? String(r.type);
+      const add = (rule: CondRule) => out.push({ priority, rule });
+      const byFormula = () => {
+        if (formulae[0]) add({ id, range, type: "formula", formula: fromExcel(formulae[0]), style });
+        else lost.add("Some conditional formatting");
+      };
+      switch (type) {
         case "cellIs": {
           const ops: Record<string, "gt" | "lt" | "between" | "eq" | "ne" | "ge" | "le"> = { greaterThan: "gt", lessThan: "lt", between: "between", equal: "eq", notEqual: "ne", greaterThanOrEqual: "ge", lessThanOrEqual: "le" };
           const op = ops[String(r.operator)];
-          if (op) out.push({ id, range, type: "cell", op, a: formulaeText(formulae[0]), b: formulae[1] ? formulaeText(formulae[1]) : undefined, style });
+          if (op) add({ id, range, type: "cell", op, a: formulaeText(formulae[0]), b: formulae[1] ? formulaeText(formulae[1]) : undefined, style });
+          else lost.add("Some conditional formatting");
           break;
         }
-        case "containsText": {
-          const op = r.operator === "beginsWith" ? "begins" : r.operator === "endsWith" ? "ends" : "contains";
-          out.push({ id, range, type: "text", op, a: String(r.text ?? ""), style });
+        case "containsText":
+        case "beginsWith":
+        case "endsWith": {
+          const text = ruleText(x, formulae[0]);
+          if (text === null) byFormula();
+          else add({ id, range, type: "text", op: type === "beginsWith" ? "begins" : type === "endsWith" ? "ends" : "contains", a: text, style });
           break;
         }
+        case "containsBlanks":
+          add({ id, range, type: "blank", style });
+          break;
+        case "containsErrors":
+          add({ id, range, type: "error", style });
+          break;
+        case "expression":
+          if (/^LEN\(TRIM\([A-Z]+\d+\)\)=0$/i.test(formulae[0] ?? "")) add({ id, range, type: "blank", style });
+          else if (/^ISERROR\([A-Z]+\d+\)$/i.test(formulae[0] ?? "")) add({ id, range, type: "error", style });
+          else byFormula();
+          break;
         case "top10":
-          out.push({ id, range, type: r.bottom ? "bottom" : "top", n: Number(r.rank ?? 10), percent: !!r.percent, style });
+          add({ id, range, type: r.bottom ? "bottom" : "top", n: Number(r.rank ?? 10), percent: !!r.percent, style });
           break;
         case "aboveAverage":
-          out.push({ id, range, type: r.aboveAverage === false ? "belowAvg" : "aboveAvg", style });
+          add({ id, range, type: r.aboveAverage === false ? "belowAvg" : "aboveAvg", style });
           break;
         case "duplicateValues":
-          out.push({ id, range, type: "duplicate", style });
+          add({ id, range, type: "duplicate", style });
           break;
         case "uniqueValues":
-          out.push({ id, range, type: "unique", style });
+          add({ id, range, type: "unique", style });
           break;
         case "dataBar": {
           const color = colorFrom((r.color as XColor) ?? undefined) ?? "#638ec6";
-          out.push({ id, range, type: "dataBar", color });
+          add({ id, range, type: "dataBar", color });
           break;
         }
         case "colorScale": {
           const colors = ((r.color as XColor[]) ?? []).map((c) => colorFrom(c) ?? "#ffffff");
-          if (colors.length >= 2) out.push({ id, range, type: "colorScale", colors });
+          if (colors.length >= 2) add({ id, range, type: "colorScale", colors });
           break;
         }
+        case "iconSet": {
+          const want = String(r.iconSet ?? "").replace(/^(3TrafficLights)?$/, "3TrafficLights1");
+          // Sets that only differ in colour or shape use the nearest one here.
+          const near = want.replace(/^(\d)Arrows.*$/, "$1Arrows").replace(/^3(TrafficLights2|Signs)$/, "3TrafficLights1").replace("3Symbols", "3Symbols2").replace("3Symbols22", "3Symbols2").replace("4RedToBlack", "4Rating").replace("4TrafficLights", "4Rating").replace("5Rating", "5Quarters");
+          const set = ICON_SETS.find((s) => s.set === near)?.set as IconSet | undefined;
+          if (!set) {
+            lost.add("Some conditional formatting");
+            break;
+          }
+          const cfvo = (r.cfvo as { type: string; value?: number }[] | undefined) ?? [];
+          if (near !== want || cfvo.some((v, i) => i && (v.type !== "percent" || Math.abs(Number(v.value) - (100 * i) / cfvo.length) > 1))) lost.add("Some icon settings in conditional formatting");
+          add({ id, range, type: "icons", set, reverse: !!r.reverse || undefined });
+          break;
+        }
+        default:
+          byFormula();
       }
     }
   }
-  return out;
+  // Excel's first rule wins; here the last one does.
+  return out.sort((a, b) => b.priority - a.priority).map((x) => x.rule);
 }
 
 function formulaeText(f: string | undefined) {
@@ -181,18 +213,31 @@ function formulaeText(f: string | undefined) {
   const t = f.trim();
   if (/^"(.*)"$/.test(t)) return t.slice(1, -1);
   if (/^-?\d+(\.\d+)?$/.test(t)) return t;
-  return "=" + t;
+  return "=" + fromExcel(t);
+}
+
+
+
+/** Whether a plain formula from a file has to be held to one value: Excel marks the ones that may spill. */
+function needsOne(f: string): boolean {
+  if (!mightSpill(f)) return false;
+  try {
+    return !usesArrayFn(parseFormula(f));
+  } catch {
+    return false;
+  }
 }
 
 export async function readXlsx(data: ArrayBuffer, defaults: { font: string; size: number }): Promise<Workbook> {
+  const zip = await JSZip.loadAsync(data);
+  const parts = await readParts(zip);
   const xw = new ExcelJS.Workbook();
-  await xw.xlsx.load(data);
+  await xw.xlsx.load(parts.changed ? await zip.generateAsync({ type: "arraybuffer", compression: "STORE" }) : data);
   const wb = new Workbook({ defaultFont: defaults.font, defaultFontSize: defaults.size });
   // The workbook's own default font (Normal style), so cells without a font look right.
   let charts: Record<string, Chart[]> = {};
   try {
-    const zip = await JSZip.loadAsync(data);
-    const part = zip.file(CHARTS_PART);
+    const part = zip.file(OLD_CHARTS_PART);
     if (part) charts = JSON.parse(await part.async("string"));
   } catch {
     /* no charts */
@@ -202,7 +247,11 @@ export async function readXlsx(data: ArrayBuffer, defaults: { font: string; size
       if ((ws as unknown as { type?: string }).type === "chartsheet") return;
       const sh = newSheet(ws.name);
       wb.sheets.push(sh);
-      if ((ws.state as string) === "hidden" || (ws.state as string) === "veryHidden") sh.name = ws.name;
+      if ((ws.state as string) === "hidden") sh.hidden = "hidden";
+      if ((ws.state as string) === "veryHidden") sh.hidden = "very";
+      const extra = parts.sheets.get(ws.name);
+      /** Areas filled by a formula in their first cell: the saved results are worked out again instead. */
+      const filled: Range[] = [];
       const tab = colorFrom(ws.properties?.tabColor as XColor | undefined);
       if (tab) sh.tabColor = tab;
       const view = ws.views?.[0] as Partial<ExcelJS.WorksheetViewFrozen> & { showGridLines?: boolean } | undefined;
@@ -239,8 +288,14 @@ export async function readXlsx(data: ArrayBuffer, defaults: { font: string; size
           } catch {
             formula = undefined;
           }
-          if (formula) out.f = stripXlfn(formula);
-          else {
+          if (formula) {
+            out.f = withoutTables(fromExcel(formula), parts.tables, { sheet: ws.name, row: rn - 1, col: cn - 1 });
+            const fv = cell.value as { shareType?: string; ref?: string } | null;
+            if (fv?.shareType === "array") {
+              const area = fv.ref ? parseRange(fv.ref) : null;
+              if (area) filled.push(area);
+            } else if (needsOne(out.f)) out.one = true;
+          } else if (!filled.some((a) => inRange(a, rn - 1, cn - 1))) {
             const r = readValue(cell.value);
             if (r.v !== undefined) out.v = r.v;
             if (r.link) out.link = r.link;
@@ -259,7 +314,9 @@ export async function readXlsx(data: ArrayBuffer, defaults: { font: string; size
         const r = parseRange(m);
         if (r) sh.merges.push(r);
       }
-      sh.cond = readCond(ws);
+      sh.cond = readCond(ws, extra?.cond ?? new Map(), parts.lost);
+      sh.validations = extra?.validations ?? [];
+      sh.sparklines = extra?.sparklines ?? [];
       const af = ws.autoFilter as string | { from: string | { row: number; column: number }; to: string | { row: number; column: number } } | undefined;
       if (af) {
         const text = typeof af === "string" ? af : `${typeof af.from === "string" ? af.from : ""}:${typeof af.to === "string" ? af.to : ""}`;
@@ -276,17 +333,19 @@ export async function readXlsx(data: ArrayBuffer, defaults: { font: string; size
         if ((ps as { showGridLines?: boolean }).showGridLines) sh.print.gridlines = true;
         if (ps.fitToPage) sh.print.fitWidth = true;
       }
-      if (charts[ws.name]) sh.charts = charts[ws.name].map((c) => ({ ...c, id: uid("ch") }));
+      if (extra?.charts.length) sh.charts = extra.charts.map(({ chart, anchor }) => ({ ...chart, ...placeChart(sh, anchor), id: uid("ch") }));
+      else if (charts[ws.name]) sh.charts = charts[ws.name].map((c) => ({ ...c, id: uid("ch") }));
     });
-    for (const dn of xw.definedNames.model as { name: string; ranges: string[] }[]) {
-      if (dn.ranges.length === 1 && !dn.name.startsWith("_xlnm")) wb.names.set(dn.name.toUpperCase(), dn.ranges[0]);
-    }
+    for (const [name, def] of parts.names) wb.names.set(name.toUpperCase(), withoutTables(fromExcel(def), parts.tables));
     if (!wb.sheets.length) wb.sheets.push(newSheet("Sheet1"));
   });
   wb.active = Math.max(0, Math.min(wb.sheets.length - 1, (xw.views?.[0] as { activeTab?: number } | undefined)?.activeTab ?? 0));
   wb.props = { title: xw.title, author: xw.creator };
+  wb.lost = [...parts.lost];
+  wb.showActive();
   wb.clearHistory();
   wb.invalidate();
+  for (const sh of wb.sheets) sh.charts = sh.charts.map((c) => asBlock(wb, sh, c));
   return wb;
 }
 
@@ -323,9 +382,11 @@ function writeCond(ws: ExcelJS.Worksheet, rules: CondRule[]) {
     font: s.color || s.bold ? { color: s.color ? argb(s.color) : undefined, bold: s.bold } : undefined,
     fill: s.fill ? { type: "pattern", pattern: "solid", bgColor: argb(s.fill) } : undefined,
   });
-  const operand = (t: string) => (t.startsWith("=") ? t.slice(1) : /^-?\d+(\.\d+)?$/.test(t.trim()) ? t.trim() : `"${t.replace(/"/g, '""')}"`);
-  let priority = 1;
+  const operand = (t: string) => (t.startsWith("=") ? toExcel(t.slice(1)) : /^-?\d+(\.\d+)?$/.test(t.trim()) ? t.trim() : `"${t.replace(/"/g, '""')}"`);
+  // The last rule wins here, and the one with the lowest priority number in Excel.
+  let priority = rules.length;
   for (const r of rules) {
+    const top = r.range.split(/[ :,]/)[0].replace(/\$/g, "");
     let rule: Record<string, unknown> | null = null;
     switch (r.type) {
       case "cell": {
@@ -334,7 +395,7 @@ function writeCond(ws: ExcelJS.Worksheet, rules: CondRule[]) {
         break;
       }
       case "text": {
-        const first = r.range.split(":")[0];
+        const first = top;
         const t = r.a.replace(/"/g, '""');
         const formula = r.op === "begins" ? `LEFT(${first},LEN("${t}"))="${t}"` : r.op === "ends" ? `RIGHT(${first},LEN("${t}"))="${t}"` : `NOT(ISERROR(SEARCH("${t}",${first})))`;
         rule = { type: "containsText", operator: r.op === "begins" ? "beginsWith" : r.op === "ends" ? "endsWith" : "containsText", text: r.a, formulae: [formula], style: dxf(r.style) };
@@ -355,10 +416,16 @@ function writeCond(ws: ExcelJS.Worksheet, rules: CondRule[]) {
         rule = { type: "uniqueValues", style: dxf(r.style) };
         break;
       case "blank":
-        rule = { type: "expression", formulae: [`LEN(TRIM(${r.range.split(":")[0]}))=0`], style: dxf(r.style) };
+        rule = { type: "expression", formulae: [`LEN(TRIM(${top}))=0`], style: dxf(r.style) };
         break;
       case "error":
-        rule = { type: "expression", formulae: [`ISERROR(${r.range.split(":")[0]})`], style: dxf(r.style) };
+        rule = { type: "expression", formulae: [`ISERROR(${top})`], style: dxf(r.style) };
+        break;
+      case "formula":
+        rule = { type: "expression", formulae: [toExcel(r.formula)], style: dxf(r.style) };
+        break;
+      case "icons":
+        rule = { type: "iconSet", iconSet: r.set, reverse: !!r.reverse, cfvo: Array.from({ length: iconCount(r.set) }, (_, i) => ({ type: "percent", value: Math.round((100 * i) / iconCount(r.set)) })) };
         break;
       case "dataBar":
         rule = { type: "dataBar", minLength: 0, maxLength: 100, cfvo: [{ type: "min" }, { type: "max" }], color: argb(r.color) };
@@ -371,7 +438,7 @@ function writeCond(ws: ExcelJS.Worksheet, rules: CondRule[]) {
         };
         break;
     }
-    if (rule) ws.addConditionalFormatting({ ref: r.range, rules: [{ priority: priority++, ...rule } as unknown as ExcelJS.ConditionalFormattingRule] });
+    if (rule) ws.addConditionalFormatting({ ref: r.range.replace(/[ ,]+/g, " "), rules: [{ priority: priority--, ...rule } as unknown as ExcelJS.ConditionalFormattingRule] });
   }
 }
 
@@ -381,9 +448,9 @@ export async function writeXlsx(wb: Workbook): Promise<Uint8Array> {
   xw.created = new Date();
   xw.modified = new Date();
   const defaults = { font: wb.opts.defaultFont, size: wb.opts.defaultFontSize };
-  const charts: Record<string, Chart[]> = {};
   for (const sh of wb.sheets) {
     const ws = xw.addWorksheet(sh.name, {
+      state: sh.hidden === "very" ? "veryHidden" : sh.hidden ?? "visible",
       properties: { tabColor: sh.tabColor ? argb(sh.tabColor) : undefined, defaultRowHeight: (sh.defaultRowHeight * 3) / 4 } as Partial<ExcelJS.WorksheetProperties>,
       views: [sh.freeze.rows || sh.freeze.cols
         ? { state: "frozen", xSplit: sh.freeze.cols, ySplit: sh.freeze.rows, showGridLines: sh.showGrid }
@@ -401,8 +468,12 @@ export async function writeXlsx(wb: Workbook): Promise<Uint8Array> {
       const xc = ws.getCell(row + 1, col + 1);
       if (cell.f !== undefined) {
         const res = wb.value(sh, row, col);
-        const result = isErr(res) ? { error: (res as CellError).code === "#CIRC!" || (res as CellError).code === "#CALC!" ? "#VALUE!" : (res as CellError).code } : res ?? undefined;
-        xc.value = { formula: addXlfn(cell.f), result } as ExcelJS.CellFormulaValue;
+        const result = isErr(res) ? { error: ["#CIRC!", "#CALC!", "#SPILL!"].includes((res as CellError).code) ? "#VALUE!" : (res as CellError).code } : res ?? undefined;
+        const area = wb.spillAt(sh, row, col)?.area;
+        const spills = !cell.one && (!!area || (isErr(res) && res.code === "#SPILL!") || (mightSpill(cell.f) && !needsOne(cell.f)));
+        xc.value = (spills
+          ? { formula: toExcel(cell.f), result, shareType: "array", ref: rangeAddr(area ?? { r1: row, c1: col, r2: row, c2: col }) }
+          : { formula: toExcel(cell.f), result }) as ExcelJS.CellFormulaValue;
       } else if (cell.link && typeof cell.v === "string") {
         xc.value = { text: cell.v, hyperlink: cell.link };
       } else if (cell.v !== undefined) {
@@ -410,6 +481,15 @@ export async function writeXlsx(wb: Workbook): Promise<Uint8Array> {
       }
       if (cell.s) writeStyle(xc, cell.s, defaults);
       if (cell.note) xc.note = cell.note;
+    }
+    // The results that fill the cells around a formula, for programs that show a file without calculating it.
+    for (const [k, x] of wb.spillMap(sh) ?? []) {
+      if (k === x.anchor) continue;
+      const { row, col } = unkey(k);
+      const xc = ws.getCell(row + 1, col + 1);
+      xc.value = (isErr(x.v) ? { error: x.v.code } : x.v) as ExcelJS.CellValue;
+      const fmt = wb.numFmt(sh, row, col);
+      if (fmt && !sh.cells.get(k)?.s?.numFmt) xc.numFmt = fmt;
     }
     for (const m of sh.merges) {
       try {
@@ -436,25 +516,8 @@ export async function writeXlsx(wb: Workbook): Promise<Uint8Array> {
       ws.headerFooter.oddHeader = p.header ? `&C${p.header.replace(/\{PAGE\}/g, "&P").replace(/\{PAGES\}/g, "&N")}` : "";
       ws.headerFooter.oddFooter = p.footer ? `&C${p.footer.replace(/\{PAGE\}/g, "&P").replace(/\{PAGES\}/g, "&N")}` : "";
     }
-    if (sh.charts.length) charts[sh.name] = sh.charts;
-  }
-  for (const [name, def] of wb.names) {
-    if (/^(?:'[^']+'|[^!]+)!\$?[A-Z]+\$?\d+(:\$?[A-Z]+\$?\d+)?$/i.test(def)) {
-      try {
-        xw.definedNames.add(def, name);
-      } catch {
-        /* unsupported name */
-      }
-    }
   }
   (xw as unknown as { views: unknown[] }).views = [{ activeTab: wb.active, firstSheet: 0, visibility: "visible", x: 0, y: 0, width: 28800, height: 16000 }];
   const buf = await xw.xlsx.writeBuffer();
-  if (!Object.keys(charts).length) return new Uint8Array(buf as ArrayBuffer);
-  const zip = await JSZip.loadAsync(buf as ArrayBuffer);
-  zip.file(CHARTS_PART, JSON.stringify(charts));
-  const ct = await zip.file("[Content_Types].xml")!.async("string");
-  if (!/Extension="json"/.test(ct)) zip.file("[Content_Types].xml", ct.replace("<Types ", "<Types ").replace(/(<Types[^>]*>)/, '$1<Default Extension="json" ContentType="application/json"/>'));
-  return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+  return addParts(wb, buf as ArrayBuffer);
 }
-
-void colIndex;

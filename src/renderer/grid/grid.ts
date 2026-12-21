@@ -1,10 +1,14 @@
 // The worksheet grid, drawn on a canvas: headers, cells, gridlines, borders, selection,
 // frozen panes, plus mouse handling (select, resize, fill handle, formula pointing).
-import { MAX_COLS, MAX_ROWS, colName, inRange, key, normRange, rangesOverlap, type Range } from "../engine/address";
+import { MAX_COLS, MAX_ROWS, addr, colName, inRange, key, normRange, rangesOverlap, type Range } from "../engine/address";
 import { formatValue } from "../engine/format";
 import { formatGeneralNumber, isErr, type Value } from "../engine/values";
-import type { BorderSide, Cell, CellStyle, Sheet } from "../engine/workbook";
+import type { BorderSide, Cell, CellStyle, Sheet, Sparkline, Workbook } from "../engine/workbook";
 import { condFor } from "../features/condformat";
+import { drawIcon } from "../features/icons";
+import { validationAt } from "../features/rules";
+import { sparkPoints } from "../features/sparkdata";
+import { MOBILE } from "../platform";
 import { S, curRange } from "../state";
 import { Axis } from "./axis";
 import { clampCol, clampRow, expandForMerges, extendTo, selectCell } from "./select";
@@ -34,6 +38,8 @@ export interface Hit {
   edge?: number;
   fillHandle?: boolean;
   filterButton?: boolean;
+  /** The arrow of the active cell's drop-down list. */
+  listButton?: boolean;
 }
 
 /** How close (in pixels) a pointer must be to a header edge to resize it; fingers need more room. */
@@ -49,6 +55,8 @@ export const gridHooks = {
   resize: (_axis: "col" | "row", _indices: number[], _size: number) => {},
   autofit: (_axis: "col" | "row", _indices: number[]) => {},
   filterMenu: (_col: number, _anchor: { x: number; y: number }) => {},
+  /** Opens the active cell's drop-down list. */
+  listMenu: () => {},
   afterDraw: (_v: View) => {},
   /** Reference ranges to outline in colour while a formula is being edited. */
   refHighlights: [] as { range: Range; sheet?: string; color: string }[],
@@ -261,9 +269,8 @@ interface TextJob {
 }
 
 /** Display text and colour for a value with its style. */
-export function displayValue(cell: Cell | undefined, v: Value, width?: number): { text: string; color?: string; numeric: boolean } {
+export function displayValue(cell: Cell | undefined, v: Value, width?: number, fmt = cell?.s?.numFmt): { text: string; color?: string; numeric: boolean } {
   if (S.showFormulas && cell?.f !== undefined) return { text: "=" + cell.f, numeric: false };
-  const fmt = cell?.s?.numFmt;
   const f = formatValue(v, fmt);
   const numeric = typeof v === "number";
   if (numeric && width !== undefined && (!fmt || fmt.toLowerCase() === "general")) {
@@ -289,6 +296,8 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
   ctx.clip();
 
   const wb = S.wb;
+  const spill = wb.spillMap(sh);
+  const sparks = new Map(sh.sparklines.map((s) => [s.cell, s]));
   const xs: number[] = [];
   const ws: number[] = [];
   for (let c = c0; c <= c1 + 1; c++) xs[c - c0] = colX(v, c);
@@ -318,10 +327,12 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
       if (!w) continue;
       const m = merges.length ? inMerge(r, c) : undefined;
       if (m && (m.r1 !== r || m.c1 !== c)) continue; // drawn by the merge's top-left cell
-      if (!cell && !sh.cond.length) continue;
-      const val = cell ? wb.value(sh, r, c) : null;
+      const spilt = spill?.get(key(r, c));
+      const spark = visible && sparks.size ? sparks.get(addr(r, c)) : undefined;
+      if (!cell && !spilt && !spark && !sh.cond.length) continue;
+      const val = cell || spilt ? wb.value(sh, r, c) : null;
       const cf = sh.cond.length ? condFor(wb, sh, r, c, val) : null;
-      if (!cell && !cf) continue;
+      if (!cell && !spilt && !spark && !cf) continue;
       const style: CellStyle | undefined = cf?.style ? { ...cell?.s, ...cf.style } : cell?.s;
       const mw = m ? v.X.pos(m.c2 + 1) - v.X.pos(m.c1) : w;
       const mh = m ? v.Y.pos(m.r2 + 1) - v.Y.pos(m.r1) : rh;
@@ -342,6 +353,8 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
           ctx.fillStyle = g;
           ctx.fillRect(x + 2, y + 2, bw, mh - 4);
         }
+        if (spark) extras.push(() => drawSparkline(wb, sh, spark, x, y, mw, mh));
+        if (cf?.icon) extras.push(() => drawIcon(ctx, cf.icon!, x + 3 * S.zoom, y + mh / 2 - 6.5 * S.zoom, 13 * S.zoom));
         if (style?.border) borders.push({ x, y, w: mw, h: mh, b: style.border });
         if (cell?.note) extras.push(() => {
           ctx.fillStyle = "#d13438";
@@ -353,7 +366,7 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
         });
       }
       if (val === null || val === "") continue;
-      const disp = displayValue(cell, val, m ? undefined : w);
+      const disp = displayValue(cell, val, m ? undefined : w - (cf?.icon ? 16 * S.zoom : 0), spilt ? wb.numFmt(sh, r, c) : undefined);
       if (!disp.text) continue;
       const isNum = disp.numeric && !S.showFormulas;
       const align = style?.align ?? (isNum ? "right" : typeof val === "boolean" || isErr(val) ? "center" : "left");
@@ -367,8 +380,7 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
         if (tw > w) {
           if (align !== "right") {
             for (let cc = c + 1; cc < MAX_COLS && clipX2 - x < tw; cc++) {
-              const n = sh.cells.get(key(r, cc));
-              if (n && (n.v !== undefined || n.f !== undefined)) break;
+              if (wb.hasContent(sh, r, cc)) break;
               if (inMerge(r, cc)) break;
               clipX2 += v.X.size(cc);
               if (cc > c1 + 1) break;
@@ -376,8 +388,7 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
           }
           if (align !== "left") {
             for (let cc = c - 1; cc >= 0 && x + w - clipX1 < tw; cc--) {
-              const n = sh.cells.get(key(r, cc));
-              if (n && (n.v !== undefined || n.f !== undefined)) break;
+              if (wb.hasContent(sh, r, cc)) break;
               clipX1 -= v.X.size(cc);
               if (cc < c0 - 1) break;
             }
@@ -388,7 +399,9 @@ function drawRegion(v: View, sh: Sheet, r0: number, r1: number, c0: number, c1: 
       texts.push({
         text: disp.text, x, y, w: mw, h: mh, clipX1, clipX2, align,
         valign: style?.valign ?? "bottom",
-        style, color: disp.color ?? style?.color ?? colors.text, wrap, indent: style?.indent ?? 0,
+        style, color: disp.color ?? style?.color ?? colors.text, wrap,
+        // Text beside an icon starts after it.
+        indent: (style?.indent ?? 0) + (cf?.icon && align === "left" ? 1.8 : 0),
       });
     }
   }
@@ -478,6 +491,14 @@ function rectOf(v: View, r: Range) {
 
 function drawSelection(v: View, colors: ReturnType<typeof COLORS>) {
   const sel = S.sel;
+  // Outline the results that spill from (or into) the active cell.
+  const spill = S.wb.spillAt(sh(), sel.active.row, sel.active.col);
+  if (spill) {
+    const sr = rectOf(v, clampToExtent(spill.area));
+    ctx.strokeStyle = "#2f7fd8";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sr.x - 0.5, sr.y - 0.5, sr.w, sr.h);
+  }
   // Shade the selection, leaving the active cell clear (even-odd fill).
   const a = cellRect(sel.active.row, sel.active.col);
   ctx.fillStyle = colors.sel;
@@ -514,6 +535,22 @@ function drawSelection(v: View, colors: ReturnType<typeof COLORS>) {
     ctx.strokeRect(fp.x + 0.5, fp.y + 0.5, fp.w - 1, fp.h - 1);
     ctx.setLineDash([]);
   }
+  // Arrow for a drop-down list
+  const dd = listButtonRect();
+  if (dd) {
+    ctx.fillStyle = dark() ? "#3a3a3a" : "#f3f3f3";
+    ctx.strokeStyle = "#9a9a9a";
+    ctx.lineWidth = 1;
+    ctx.fillRect(dd.x, dd.y, dd.w, dd.h);
+    ctx.strokeRect(dd.x + 0.5, dd.y + 0.5, dd.w - 1, dd.h - 1);
+    ctx.fillStyle = dark() ? "#ddd" : "#444";
+    const mx = dd.x + dd.w / 2, my = dd.y + dd.h / 2;
+    ctx.beginPath();
+    ctx.moveTo(mx - 4, my - 2);
+    ctx.lineTo(mx + 4, my - 2);
+    ctx.lineTo(mx, my + 3);
+    ctx.fill();
+  }
   if (S.clip && S.clip.sheetId === sh().id) {
     const cr = rectOf(v, S.clip.range);
     ctx.setLineDash([4, 4]);
@@ -532,6 +569,20 @@ function drawSelection(v: View, colors: ReturnType<typeof COLORS>) {
     ctx.fillStyle = h.color + "22";
     ctx.fillRect(hr.x + 1, hr.y + 1, hr.w - 2, hr.h - 2);
   }
+}
+
+/** Where the drop-down arrow is, when the active cell has a list to pick from. It sits just outside the cell. */
+export function listButtonRect(): { x: number; y: number; w: number; h: number } | null {
+  const { row, col } = S.sel.active;
+  const rule = validationAt(sh(), row, col);
+  if (rule?.type !== "list" || !view) return null;
+  const c = cellRect(row, col);
+  // Fingers need a bigger button, clear of the round selection handle.
+  const size = MOBILE ? 28 : Math.max(16, Math.min(20, c.h));
+  const gap = MOBILE ? 16 : 0;
+  // At the right edge of the window there's only room inside the cell.
+  const x = c.x + c.w + gap + size > host.clientWidth ? c.x + c.w - gap - size : c.x + c.w + gap;
+  return { x, y: c.y + c.h - size, w: size, h: size };
 }
 
 const sh = () => S.wb.sheet;
@@ -617,6 +668,30 @@ export function measureCellWidth(cell: Cell, value: Value): number {
   ctx.font = fontFor(cell.s, 1);
   const text = displayValue(cell, value).text;
   return Math.ceil(Math.max(...text.split("\n").map((l) => ctx.measureText(l).width)) + 10 + (cell.s?.indent ?? 0) * 9);
+}
+
+function drawSparkline(wb: Workbook, sheet: Sheet, s: Sparkline, x: number, y: number, w: number, hgt: number) {
+  const marks = sparkPoints(wb, sheet, s, w - 8, hgt - 6);
+  ctx.save();
+  ctx.translate(x + 4, y + 3);
+  ctx.fillStyle = s.color;
+  ctx.strokeStyle = s.color;
+  if (marks.line.length) {
+    ctx.lineWidth = Math.max(1, 1.4 * S.zoom);
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    marks.line.forEach((p) => (p.move ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.stroke();
+    const end = marks.line[marks.line.length - 1];
+    ctx.beginPath();
+    ctx.arc(end.x, end.y, 2 * S.zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const b of marks.bars) {
+    ctx.fillStyle = b.negative ? "#d13438" : s.color;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+  }
+  ctx.restore();
 }
 
 function drawBorders(x: number, y: number, w: number, h: number, b: NonNullable<CellStyle["border"]>) {
@@ -805,7 +880,9 @@ export function hitTest(clientX: number, clientY: number): Hit {
     const by = rowY(v, row) + v.Y.size(row) - 17;
     filterButton = x >= bx && x <= bx + 15 && y >= by && y <= by + 15;
   }
-  return { area: "cell", row, col, fillHandle, filterButton };
+  const dd = listButtonRect();
+  const listButton = !!dd && x >= dd.x && x <= dd.x + dd.w && y >= dd.y && y <= dd.y + dd.h;
+  return { area: "cell", row, col, fillHandle: fillHandle && !listButton, filterButton, listButton };
 }
 
 function prevVisible(axis: Axis, i: number) {
@@ -946,6 +1023,10 @@ function wireMouse() {
         drag = { mode: "rows", start: { row: e.shiftKey ? S.sel.active.row : hit.row, col: 0 }, lastX: e.clientX, lastY: e.clientY };
       }
     } else {
+      if (hit.listButton) {
+        gridHooks.listMenu();
+        return;
+      }
       if (hit.filterButton) {
         const v = view;
         gridHooks.filterMenu(hit.col, { x: host.getBoundingClientRect().left + colX(v, hit.col) + v.X.size(hit.col) - 17, y: host.getBoundingClientRect().top + rowY(v, hit.row) + v.Y.size(hit.row) });
@@ -1021,7 +1102,7 @@ function wireMouse() {
     else if (hit.area === "row") cursor = hit.edge !== undefined ? "row-resize" : "e-resize";
     else if (hit.area === "corner") cursor = "default";
     else if (hit.fillHandle) cursor = "crosshair";
-    else if (hit.filterButton) cursor = "pointer";
+    else if (hit.filterButton || hit.listButton) cursor = "pointer";
     scroller.style.cursor = cursor;
     showNoteTip(hit, e);
   });

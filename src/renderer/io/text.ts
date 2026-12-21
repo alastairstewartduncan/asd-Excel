@@ -1,7 +1,10 @@
 // CSV / tab-separated text and HTML (export and the print layout).
-import { colName, key, normRange, parseRange, type Range } from "../engine/address";
+import { addr, colName, key, normRange, parseRange, type Range } from "../engine/address";
 import { formatValue, parseInput } from "../engine/format";
 import { isErr } from "../engine/values";
+import { condFor } from "../features/condformat";
+import { iconSvg } from "../features/icons";
+import { sparkSvg } from "../features/sparkdata";
 import { Workbook, newSheet, type CellStyle, type Sheet } from "../engine/workbook";
 
 /** Splits delimited text, honouring quoted fields with delimiters or line breaks. */
@@ -100,8 +103,7 @@ export function writeDelimited(wb: Workbook, sh: Sheet, delim: string): string {
     const out: string[] = [];
     for (let col = 0; col <= r.c2; col++) {
       const v = wb.value(sh, row, col);
-      const cell = wb.getCell(sh, row, col);
-      const fmt = cell?.s?.numFmt;
+      const fmt = wb.numFmt(sh, row, col);
       // Keep full precision for plain numbers; use the display text for dates, percentages and currency.
       const text = typeof v === "number" && (!fmt || /^(General|0|0\.0+|#,##0(\.0+)?)$/i.test(fmt)) ? String(v) : formatValue(v, fmt).text;
       out.push(csvField(text, delim));
@@ -177,8 +179,9 @@ export function sheetToHtml(wb: Workbook, sh: Sheet, opts: HtmlOptions = {}): st
       if (covered.has(k)) continue;
       const cell = sh.cells.get(k);
       const v = wb.value(sh, row, col);
-      const s = cell?.s;
-      const f = formatValue(v, s?.numFmt);
+      const cf = sh.cond.length ? condFor(wb, sh, row, col, v) : null;
+      const s: CellStyle | undefined = cf?.style || cf?.scale ? { ...cell?.s, ...cf.style, ...(cf.scale ? { fill: cf.scale } : {}) } : cell?.s;
+      const f = formatValue(v, wb.numFmt(sh, row, col));
       const align = s?.align ?? (typeof v === "number" ? "right" : typeof v === "boolean" || isErr(v) ? "center" : "left");
       const css = [
         grid,
@@ -192,13 +195,17 @@ export function sheetToHtml(wb: Workbook, sh: Sheet, opts: HtmlOptions = {}): st
         s?.size ? `font-size:${s.size}pt` : "",
         f.color ?? s?.color ? `color:${f.color ?? s?.color}` : "",
         s?.fill ? `background:${s.fill}` : "",
+        cf?.bar ? `background:linear-gradient(90deg,${cf.bar.color},${cf.bar.color}55) no-repeat 2px center/calc(${(cf.bar.pct * 100).toFixed(1)}% - 4px) 80%${s?.fill ? `,${s.fill}` : ""}` : "",
         s?.indent ? `padding-left:${s.indent * 9 + 3}px` : "padding:0 3px",
         borderCss(s?.border),
       ].filter(Boolean).join(";");
       const m = mergeAt.get(k);
       const span = m ? ` rowspan="${m.r2 - m.r1 + 1}" colspan="${m.c2 - m.c1 + 1}"` : "";
       const text = esc(f.text);
-      const inner = cell?.link ? `<a href="${esc(cell.link)}">${text}</a>` : text;
+      const spark = sh.sparklines.length ? sh.sparklines.find((x) => x.cell === addr(row, col)) : undefined;
+      const icon = cf?.icon ? `<span style="float:left">${iconSvg(cf.icon)}</span>` : "";
+      const chart = spark ? sparkSvg(wb, sh, spark, (sh.colWidths.get(col) ?? sh.defaultColWidth) - 8, hgt - 4) : "";
+      const inner = icon + chart + (cell?.link ? `<a href="${esc(cell.link)}">${text}</a>` : text);
       html += `<td${span} style="${css}">${inner}</td>`;
     }
     html += "</tr>";
