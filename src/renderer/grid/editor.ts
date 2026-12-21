@@ -2,7 +2,7 @@
 // function autocomplete and help, and colour-coded references.
 import { addr, colName, normRange, parseRange, quoteSheet, rangeAddr, type Range } from "../engine/address";
 import { editText } from "../engine/format";
-import { FUNCTION_NAMES, HELP } from "../engine/functions";
+import { FUNCTION_NAMES, HELP } from "../engine/library";
 import { formulaRefs, tokenize } from "../engine/parser";
 import { S, curRange } from "../state";
 import { h } from "../ui/dom";

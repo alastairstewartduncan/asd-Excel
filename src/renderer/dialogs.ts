@@ -4,7 +4,7 @@ import { PROVIDERS, providerById, type ModelInfo } from "../shared/providers";
 import type { PaperSize } from "../shared/types";
 import { MAX_COLS, MAX_ROWS, addr, colName, normRange, parseRange, quoteSheet, rangeAddr, type Range } from "./engine/address";
 import { FORMAT_PRESETS, accountingFormat, currencyFormat, formatValue } from "./engine/format";
-import { CATEGORIES, FUNCTION_NAMES, HELP } from "./engine/functions";
+import { CATEGORIES, FUNCTION_NAMES, HELP } from "./engine/library";
 import { isErr } from "./engine/values";
 import { uid, type CellStyle, type CondRule, type SheetPrint } from "./engine/workbook";
 import { CF_PRESETS } from "./features/condformat";

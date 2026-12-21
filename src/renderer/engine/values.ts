@@ -1,6 +1,6 @@
 // Cell values, errors, type coercion and Excel date serial numbers.
 
-export type ErrorCode = "#DIV/0!" | "#VALUE!" | "#REF!" | "#NAME?" | "#N/A" | "#NUM!" | "#NULL!" | "#CIRC!" | "#CALC!";
+export type ErrorCode = "#DIV/0!" | "#VALUE!" | "#REF!" | "#NAME?" | "#N/A" | "#NUM!" | "#NULL!" | "#CIRC!" | "#CALC!" | "#SPILL!";
 
 export class CellError {
   constructor(public code: ErrorCode, public message?: string) {}
@@ -9,7 +9,7 @@ export class CellError {
   }
 }
 
-export const ERRORS: ErrorCode[] = ["#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#CIRC!", "#CALC!"];
+export const ERRORS: ErrorCode[] = ["#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#N/A", "#NUM!", "#NULL!", "#CIRC!", "#CALC!", "#SPILL!"];
 
 /** A plain value as stored in a cell. null means empty. */
 export type Scalar = number | string | boolean | null;
@@ -37,6 +37,16 @@ export class Matrix {
 }
 
 export type Result = Value | Matrix;
+
+/**
+ * A function made with LAMBDA. It is a kind of error value because that is how a cell shows a
+ * LAMBDA that hasn't been called (#CALC!), so every function that meets one by mistake reports it.
+ */
+export class Lambda extends CellError {
+  constructor(public arity: number, public call: (args: Result[]) => Result, public fn?: string) {
+    super("#CALC!", "This LAMBDA needs to be called with values, e.g. =LAMBDA(x, x*2)(5).");
+  }
+}
 
 export const err = (code: ErrorCode, message?: string) => new CellError(code, message);
 export const isErr = (v: unknown): v is CellError => v instanceof CellError;
@@ -271,6 +281,8 @@ export function compareValues(a: Value, b: Value, caseSensitive = false): number
   if (b === null) return compareValues(a, typeof a === "string" ? "" : typeof a === "boolean" ? false : 0);
   if (ra !== rb) return ra - rb;
   if (typeof a === "number") {
+    if (a === b) return 0;
+    if (Number.isInteger(a) && Number.isInteger(b)) return a - (b as number);
     // Compare to 15 significant digits so 0.1+0.2 equals 0.3, as in Excel.
     const x = +a.toPrecision(15);
     const y = +(b as number).toPrecision(15);

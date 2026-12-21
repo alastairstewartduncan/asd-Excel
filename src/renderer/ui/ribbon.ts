@@ -3,7 +3,7 @@ import { S } from "../state";
 import { COMMANDS, FONT_SIZES, run } from "../commands";
 import { h, icon, popupMenu } from "./dom";
 import { FORMAT_PRESETS } from "../engine/format";
-import { CATEGORIES, HELP } from "../engine/functions";
+import { CATEGORIES, HELP } from "../engine/library";
 import { MARGIN_PRESETS } from "../dialogs";
 import { CHART_TYPES } from "../features/charts";
 import { focusGrid } from "../grid/grid";
