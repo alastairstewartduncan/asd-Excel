@@ -14,6 +14,9 @@ import { buildCellEditor, buildFormulaBar, cancelEdit, commitEdit, editorHooks, 
 import { move, moveWithin, selectCell, selectRange } from "./grid/select";
 import { initCharts } from "./features/charts";
 import { initFilter } from "./features/filter";
+import { initValidation } from "./features/validation";
+import { buildPivotPane } from "./panels/pivot";
+import { buildCheckPane } from "./panels/check";
 import * as ops from "./ops";
 import * as book from "./bookops";
 import logoMark from "./assets/logo-mark.png";
@@ -66,7 +69,7 @@ async function boot() {
     h("button", { class: "st-icon", title: "Zoom in", onclick: () => run("view.zoomIn") }, icon("Plus", 14)),
     h("button", { class: "st-item st-btn zoom-pct", id: "st-zoom", title: "Zoom to 100%", onclick: () => run("view.zoom100") }));
 
-  const workspace = h("main", { class: "workspace" }, sheetArea, buildAiPanel());
+  const workspace = h("main", { class: "workspace" }, sheetArea, buildPivotPane(), buildCheckPane(), buildAiPanel());
   // On phones the ribbon sits at the bottom, within reach of a thumb.
   if (MOBILE) app.append(titlebar, workspace, buildSheetTabs(), status, ribbon, buildBackstage());
   else app.append(titlebar, ribbon, workspace, buildSheetTabs(), status, buildBackstage());
@@ -75,6 +78,7 @@ async function boot() {
   buildCellEditor(gridHost);
   initCharts(gridHost);
   initFilter();
+  initValidation(gridHost);
   wireGridHooks();
   if (MOBILE) {
     document.body.classList.add("mobile");
@@ -186,6 +190,7 @@ function contextMenu(e: MouseEvent, hit: Hit) {
       { label: "Sort A to Z", icon: "ArrowDownAZ", run: () => run("data.sortAsc") },
       { label: "Sort Z to A", icon: "ArrowDownZA", run: () => run("data.sortDesc") },
       cmdItem("data.filter", S.wb.sheet.filter ? "Remove filter" : "Filter"), "sep",
+      cmdItem("data.dropdown"),
       cmdItem("ins.note", cell?.note ? "Edit note" : "New note"),
       cmdItem("ins.link", cell?.link ? "Edit link" : "Link"),
       cmdItem("fmt.cells"),
@@ -369,7 +374,7 @@ function refreshNow() {
   document.getElementById("st-zoom")!.textContent = `${Math.round(S.zoom * 100)}%`;
   (document.querySelector(".zoom-slider") as HTMLInputElement).value = String(Math.round(S.zoom * 100));
   const as = document.getElementById("autosave-state");
-  if (as && S.dirty) as.textContent = S.settings.autosave && S.file.path && S.file.format === "xlsx" ? "AutoSave on" : "";
+  if (as && S.dirty) as.textContent = S.settings.autosave && S.file.path && S.file.format === "xlsx" && !S.file.lost?.length ? "AutoSave on" : "";
 
   updateRibbon();
   updateFormulaBar();

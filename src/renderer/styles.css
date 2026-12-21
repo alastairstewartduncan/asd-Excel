@@ -313,6 +313,31 @@ select.input { padding: 0 4px; }
    Spreadsheet-specific styles
    ====================================================================== */
 body.show-ai #ai-pane { display: flex; }
+.tool-pane.open { display: flex; }
+.pivot-body, .check-body { display: flex; flex-direction: column; gap: 12px; }
+.pivot-section { display: flex; flex-direction: column; gap: 6px; }
+.pivot-section .pane-sub { margin-top: 0; }
+.pivot-row { display: flex; align-items: center; gap: 6px; }
+.pivot-row .input { flex: 1; min-width: 0; }
+.check-group { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--ribbon-border); padding-top: 10px; }
+.check-group p { margin: 0 0 4px; }
+.check-group > .btn { align-self: flex-start; margin-top: 4px; }
+.check-row { display: flex; align-items: center; }
+.check-go { flex: 1; min-width: 0; display: flex; gap: 10px; border: 0; background: transparent; padding: 5px 6px; border-radius: 4px; cursor: pointer; text-align: left; color: inherit; }
+.check-go:hover { background: var(--hover); }
+.check-go strong { flex: none; }
+.check-go span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-menu { max-height: 260px; display: flex; flex-direction: column; gap: 4px; }
+.pick-list { overflow: auto; display: flex; flex-direction: column; min-height: 0; }
+.pick-list .popup-item { flex: none; white-space: nowrap; }
+.pick-list .popup-item.active { background: var(--pressed); }
+.pick-empty { padding: 6px 10px; }
+.rule-tip { position: absolute; display: none; z-index: 6; max-width: 220px; padding: 6px 9px; background: #fffbe0; color: #1f1f1f; border: 1px solid #d8cf9a; border-radius: 3px; font-size: 12px; pointer-events: none; }
+.rule-tip.show { display: block; }
+.formula-input.spilled { color: var(--muted); }
+.icon-row { display: flex; align-items: center; gap: 4px; }
+.lost-list { margin: 4px 0 8px; padding-left: 20px; }
+.unhide-list { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow: auto; }
 .workspace { flex-direction: row; }
 .sheet-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 

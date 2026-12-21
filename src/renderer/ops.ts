@@ -8,6 +8,7 @@ import type { Cell, CellStyle, Sheet } from "./engine/workbook";
 import { S, curRange } from "./state";
 import { alertBox, toast } from "./ui/dom";
 import { measureCellHeight, measureCellWidth, redraw, scrollToCell } from "./grid/grid";
+import { checkEntry } from "./features/validation";
 import { expandForMerges, isWholeCols, isWholeRows, selectRange, currentRegion } from "./grid/select";
 
 const wb = () => S.wb;
@@ -65,26 +66,38 @@ export function commitInput(row: number, col: number, text: string): boolean {
   if (row < 0) forEachSelected((r, c) => targets.push({ row: r, col: c }));
   else targets.push({ row, col });
   const origin = row < 0 ? S.sel.active : { row, col };
-  tx("Typing", () => {
+  const sh = sheet();
+  const store = () => tx("Typing", () => {
     for (const t of targets) {
-      const cur = wb().getCell(sheet(), t.row, t.col);
+      const cur = wb().getCell(sh, t.row, t.col);
       if (formula !== undefined) {
         const f = offsetFormula(formula, t.row - origin.row, t.col - origin.col);
-        wb().setContent(sheet(), t.row, t.col, null, f, guessFormulaFormat(f, cur));
+        wb().setContent(sh, t.row, t.col, null, f, guessFormulaFormat(f, cur));
       } else if (isTextFormat(cur?.s?.numFmt)) {
-        wb().setContent(sheet(), t.row, t.col, text === "" ? null : text);
+        wb().setContent(sh, t.row, t.col, text === "" ? null : text);
       } else {
         const p = parseInput(text, S.settings.currencySymbol);
-        wb().setContent(sheet(), t.row, t.col, p.value, undefined, p.format);
+        wb().setContent(sh, t.row, t.col, p.value, undefined, p.format);
       }
       // Grow the row for wrapped or multi-line text.
-      const cell = wb().getCell(sheet(), t.row, t.col);
-      if (cell && (cell.s?.wrap || text.includes("\n")) && !sheet().rowHeights.has(t.row)) {
-        if (text.includes("\n") && !cell.s?.wrap) wb().patchCell(sheet(), t.row, t.col, { s: { ...cell.s, wrap: true } });
+      const cell = wb().getCell(sh, t.row, t.col);
+      if (cell && (cell.s?.wrap || text.includes("\n")) && !sh.rowHeights.has(t.row)) {
+        if (text.includes("\n") && !cell.s?.wrap) wb().patchCell(sh, t.row, t.col, { s: { ...cell.s, wrap: true } });
         autofitRows([t.row], true);
       }
     }
   });
+  if (text !== "") {
+    // Refuse entries that break a data rule before anything changes.
+    for (const t of targets) {
+      const f = formula === undefined ? undefined : offsetFormula(formula, t.row - origin.row, t.col - origin.col);
+      const v = f !== undefined ? undefined : isTextFormat(wb().getCell(sh, t.row, t.col)?.s?.numFmt) ? text : parseInput(text, S.settings.currencySymbol).value;
+      const answer = checkEntry(t.row, t.col, { ...(f !== undefined ? { f } : { v: v ?? undefined }) }, store);
+      if (answer === "refused") return false;
+      if (answer === "asking") return true;
+    }
+  }
+  store();
   return true;
 }
 

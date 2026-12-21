@@ -22,15 +22,14 @@ export function buildSheetTabs(): HTMLElement {
 }
 
 function go(dir: number) {
-  const n = S.wb.sheets.length;
-  book.activateSheet((S.wb.active + dir + n) % n);
+  book.activateSheet(book.nextSheet(S.wb.active, dir));
 }
 
 let rendered = "";
 
 export function renderSheetTabs() {
   if (!list) return;
-  const sig = JSON.stringify([S.wb.active, S.wb.sheets.map((s) => [s.id, s.name, s.tabColor])]);
+  const sig = JSON.stringify([S.wb.active, S.wb.sheets.map((s) => [s.id, s.name, s.tabColor, s.hidden])]);
   if (sig === rendered) return;
   rendered = sig;
   list.innerHTML = "";
@@ -44,6 +43,8 @@ export function renderSheetTabs() {
       ondblclick: () => inlineRename(tab, i),
     }, sh.name);
     if (sh.tabColor) tab.classList.add("colored");
+    // Kept in the list, so that tab numbers stay the sheet numbers.
+    if (sh.hidden) tab.style.display = "none";
     tab.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       book.activateSheet(i);
@@ -51,8 +52,10 @@ export function renderSheetTabs() {
         { label: "Insert sheet", icon: "FilePlus2", run: () => book.insertSheet() },
         { label: "Rename", icon: "PenLine", run: () => inlineRename(list.children[i] as HTMLElement, i) },
         { label: "Duplicate", icon: "Copy", run: () => book.duplicateSheet(i) },
-        { label: "Move left", icon: "ArrowLeft", run: () => book.moveSheet(i, i - 1) },
-        { label: "Move right", icon: "ArrowRight", run: () => book.moveSheet(i, i + 1) },
+        { label: "Move left", icon: "ArrowLeft", run: () => { const to = book.nextSheet(i, -1); if (to < i) book.moveSheet(i, to); } },
+        { label: "Move right", icon: "ArrowRight", run: () => { const to = book.nextSheet(i, 1); if (to > i) book.moveSheet(i, to); } },
+        { label: "Hide", icon: "EyeOff", run: () => book.hideSheet(i) },
+        ...(S.wb.sheets.some((s) => s.hidden === "hidden") ? [{ label: "Unhide…", icon: "Eye", run: () => book.unhideSheets() }] : []),
         h("div", { class: "swatches tab-swatches" },
           h("button", { class: "swatch none", title: "No colour", onclick: () => { document.querySelectorAll(".popup").forEach((p) => p.remove()); book.setTabColor(i, undefined); } }),
           ...TAB_COLOURS.map((c) => h("button", { class: "swatch", style: `background:${c}`, title: "Tab colour", onclick: () => { document.querySelectorAll(".popup").forEach((p) => p.remove()); book.setTabColor(i, c); } }))),

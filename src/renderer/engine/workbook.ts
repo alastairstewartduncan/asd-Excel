@@ -441,6 +441,24 @@ export class Workbook {
     }
   }
 
+  /** Runs fn as if a cell held something else, then puts it back. Nothing is recorded for undo. */
+  tryCell<T>(sheet: Sheet, row: number, col: number, cell: Cell, fn: () => T): T {
+    const k = key(row, col);
+    const old = sheet.cells.get(k);
+    const next = { ...cell };
+    if (next.f === undefined) delete next.f;
+    if (next.v === undefined || next.v === null) delete next.v;
+    sheet.cells.set(k, next);
+    this.invalidate();
+    try {
+      return fn();
+    } finally {
+      if (old) sheet.cells.set(k, old);
+      else sheet.cells.delete(k);
+      this.invalidate();
+    }
+  }
+
   /** Changes part of a cell, keeping the rest. */
   patchCell(sheet: Sheet, row: number, col: number, patch: Partial<Cell>) {
     const cur = this.getCell(sheet, row, col) ?? {};
