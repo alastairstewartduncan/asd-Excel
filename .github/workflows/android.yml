@@ -18,15 +18,15 @@ jobs:
       - uses: actions/checkout@v4
 
       # The Capacitor command line needs Node 24; Gradle for Android needs Java 21.
+      # The runner already has the Android SDK; Gradle fetches any SDK platform it lacks.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
 
       - run: npm ci
