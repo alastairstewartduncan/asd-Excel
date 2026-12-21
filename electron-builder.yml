@@ -54,3 +54,27 @@ fileAssociations:
     name: CSV File
     description: Comma separated values
     role: Editor
+  - ext: xlsm
+    name: Excel Macro-Enabled Workbook
+    description: Microsoft Excel workbook (macros are not run)
+    role: Editor
+  - ext: xltx
+    name: Excel Template
+    description: Microsoft Excel template
+    role: Editor
+  - ext: xls
+    name: Excel 97-2003 Workbook
+    description: Microsoft Excel 97-2003 workbook
+    role: Editor
+  - ext: xlsb
+    name: Excel Binary Workbook
+    description: Microsoft Excel binary workbook
+    role: Editor
+  - ext: ods
+    name: OpenDocument Spreadsheet
+    description: OpenDocument spreadsheet (LibreOffice)
+    role: Editor
+  - ext: tsv
+    name: Tab Separated Values
+    description: Tab separated values
+    role: Editor

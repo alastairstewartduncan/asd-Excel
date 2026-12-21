@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, session, type MenuIte
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { FORMATS, OPEN_EXTENSIONS, formatFromName, formatInfo, saveExt, saveFormatFromName } from "../shared/formats";
 import type { AiRequest, BookFormat, OpenedFile, PdfRequest, PrintRequest, PrintResult, SaveRequest, MenuCommand, SaveFormat } from "../shared/types";
 import { addRecent, getRecent, getSettings, setApiKey, updateSettings } from "./settings";
 import { listModels, pullOllamaModel, streamAi } from "./ai";
@@ -13,9 +14,6 @@ let dirty = false;
 let forceClose = false;
 const aiJobs = new Map<string, AbortController>();
 
-const FORMAT_BY_EXT: Record<string, BookFormat> = {
-  ".xlsx": "xlsx", ".xlsm": "xlsx", ".csv": "csv", ".tsv": "tsv", ".txt": "tsv",
-};
 
 
 function send(cmd: MenuCommand) {
@@ -108,19 +106,16 @@ function e2ePath(name: string) {
 }
 
 async function readDoc(filePath: string): Promise<OpenedFile> {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === ".xls") {
-    throw new Error("Old .xls files (Excel 97–2003) can't be opened. Open the file in Excel and save it as .xlsx first.");
-  }
-  const format = FORMAT_BY_EXT[ext];
-  if (!format) throw new Error(`Unsupported file type: ${ext || "(none)"}`);
   const buf = await fs.readFile(filePath);
+  const format: BookFormat | null = formatFromName(filePath, buf.subarray(0, 12).toString("base64"));
+  if (!format) throw new Error(`Unsupported file type: ${path.extname(filePath) || "(none)"}`);
+  const text = formatInfo(format).text;
   return {
     path: filePath,
     name: path.basename(filePath),
     format,
-    data: format === "xlsx" ? buf.toString("base64") : decodeText(buf),
-    encoding: format === "xlsx" ? "base64" : "utf8",
+    data: text ? decodeText(buf) : buf.toString("base64"),
+    encoding: text ? "utf8" : "base64",
   };
 }
 
@@ -133,13 +128,8 @@ function decodeText(buf: Buffer): string {
   return new TextDecoder("windows-1252").decode(buf);
 }
 
-const FILTERS: Record<SaveFormat | "pdf", Electron.FileFilter> = {
-  xlsx: { name: "Excel Workbook", extensions: ["xlsx"] },
-  csv: { name: "CSV (comma separated)", extensions: ["csv"] },
-  tsv: { name: "Text (tab separated)", extensions: ["tsv", "txt"] },
-  html: { name: "Web Page", extensions: ["html", "htm"] },
-  pdf: { name: "PDF", extensions: ["pdf"] },
-};
+const filterFor = (f: SaveFormat | "pdf"): Electron.FileFilter =>
+  f === "pdf" ? { name: "PDF", extensions: ["pdf"] } : { name: formatInfo(f).label, extensions: formatInfo(f).ext.slice(0, 1) };
 
 function withExt(name: string, ext: string) {
   return name.replace(/\.[^.\\/]+$/, "") + "." + ext;
@@ -159,8 +149,9 @@ function registerIpc() {
         title: "Open",
         properties: ["openFile"],
         filters: [
-          { name: "All Spreadsheets", extensions: ["xlsx", "xlsm", "csv", "tsv", "txt"] },
-          FILTERS.xlsx, FILTERS.csv, FILTERS.tsv,
+          { name: "All Spreadsheets", extensions: OPEN_EXTENSIONS },
+          ...FORMATS.filter((f) => f.canOpen).map((f) => ({ name: f.label, extensions: f.ext })),
+          { name: "All Files", extensions: ["*"] },
         ],
       });
       if (res.canceled || !res.filePaths[0]) return null;
@@ -169,16 +160,28 @@ function registerIpc() {
     return readDoc(target);
   });
 
+  // Save As: the chosen format's filter comes first; the extension typed or picked decides the format.
+  ipcMain.handle("file:pickSavePath", async (_e, req: { suggestedName: string; format: SaveFormat; formats: SaveFormat[] }) => {
+    const suggested = withExt(req.suggestedName || "Book1", saveExt(req.format));
+    if (isE2E) return { path: e2ePath(suggested), format: req.format };
+    const order = [req.format, ...req.formats.filter((f) => f !== req.format)];
+    const res = await dialog.showSaveDialog(win!, { title: "Save As", defaultPath: suggested, filters: order.map(filterFor) });
+    if (res.canceled || !res.filePath) return null;
+    const format = saveFormatFromName(res.filePath);
+    if (format && req.formats.includes(format)) return { path: res.filePath, format };
+    return { path: withExt(res.filePath, saveExt(req.format)), format: req.format };
+  });
+
   ipcMain.handle("file:save", async (_e, req: SaveRequest) => {
     let target = req.path ?? null;
     if (!target) {
-      const suggested = withExt(req.suggestedName || "Book1", req.format);
+      const suggested = withExt(req.suggestedName || "Book1", saveExt(req.format));
       if (isE2E) target = e2ePath(suggested);
       else {
         const res = await dialog.showSaveDialog(win!, {
           title: "Save As",
           defaultPath: suggested,
-          filters: [FILTERS[req.format]],
+          filters: [filterFor(req.format)],
         });
         if (res.canceled || !res.filePath) return null;
         target = res.filePath;
@@ -196,7 +199,7 @@ function registerIpc() {
     let target: string;
     if (isE2E) target = e2ePath(suggested);
     else {
-      const res = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: suggested, filters: [FILTERS.pdf] });
+      const res = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: suggested, filters: [filterFor("pdf")] });
       if (res.canceled || !res.filePath) return null;
       target = res.filePath;
     }
@@ -399,7 +402,7 @@ function friendlyError(err: unknown): string {
 // ---------- startup ----------
 
 function fileArg(argv: string[]): string | null {
-  const candidate = argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && FORMAT_BY_EXT[path.extname(a).toLowerCase()]);
+  const candidate = argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && !!formatFromName(a));
   return candidate ? path.resolve(candidate) : null;
 }
 

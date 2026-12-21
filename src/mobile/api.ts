@@ -4,7 +4,8 @@ import { App } from "@capacitor/app";
 import { Directory, Encoding, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { StatusBar } from "@capacitor/status-bar";
-import type { AiEvent, Api, BookFormat, OpenedFile, SaveFormat, SaveResult, UpdateStatus, VersionInfo } from "../shared/types";
+import type { AiEvent, Api, OpenedFile, SaveFormat, SaveResult, UpdateStatus, VersionInfo } from "../shared/types";
+import { FORMATS, formatFromName, formatInfo, saveExt } from "../shared/formats";
 import { streamAi, listModels, pullOllamaModel, AiError } from "../main/ai";
 import * as settings from "./settings";
 import { AsdNative } from "./native";
@@ -38,17 +39,6 @@ const aiEvents = emitter<AiEvent>();
 const updateEvents = emitter<UpdateStatus>();
 const pullEvents = emitter<Parameters<Parameters<Api["onOllamaPull"]>[0]>[0]>();
 const openPathEvents = emitter<string>();
-
-const EXT: Record<SaveFormat, string> = { xlsx: "xlsx", csv: "csv", tsv: "tsv", html: "html" };
-
-export function formatFromName(name: string, base64?: string): BookFormat {
-  const ext = name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
-  if (ext === "xlsx" || ext === "xlsm") return "xlsx";
-  if (ext === "tsv" || ext === "tab") return "tsv";
-  if (ext === "csv" || ext === "txt") return "csv";
-  // No useful extension (common for files shared from other apps): xlsx files are zips, which start "PK".
-  return base64?.startsWith("UEsDB") ? "xlsx" : "csv";
-}
 
 function b64ToText(b64: string): string {
   const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -100,23 +90,15 @@ function pickFile(accept: string): Promise<File | null> {
   });
 }
 
-const BOOK_TYPES = [
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel.sheet.macroEnabled.12",
-  "application/vnd.ms-excel",
-  "text/csv",
-  "text/comma-separated-values",
-  "text/tab-separated-values",
-  "text/plain",
-  "application/octet-stream",
-  ".xlsx", ".xlsm", ".csv", ".tsv", ".txt",
-].join(",");
+// Android's file picker filters by MIME type; extensions help where it knows them. Some file apps label
+// spreadsheets as plain bytes, so those are allowed too and the format is worked out from the name.
+const BOOK_TYPES = [...new Set([...FORMATS.filter((f) => f.canOpen).flatMap((f) => [...f.mime, ...f.ext.map((e) => `.${e}`)]), "application/octet-stream"])].join(",");
 
 function opened(name: string, path: string, b64: string): OpenedFile {
-  const format = formatFromName(name, b64);
-  return format === "xlsx"
-    ? { path, name, format, data: b64, encoding: "base64" }
-    : { path, name, format, data: b64ToText(b64).replace(/^\uFEFF/, ""), encoding: "utf8" };
+  const format = formatFromName(name, b64) ?? "csv";
+  return formatInfo(format).text
+    ? { path, name, format, data: b64ToText(b64).replace(/^\uFEFF/, ""), encoding: "utf8" }
+    : { path, name, format, data: b64, encoding: "base64" };
 }
 
 async function openFile(path?: string): Promise<OpenedFile | null> {
@@ -191,21 +173,43 @@ async function saveNew(fileName: string, data: string, encoding: "base64" | "utf
   return null;
 }
 
+/** The Save As screen on a phone: a name and a file type. Returns a "new:<file name>" place for saveFile. */
+async function pickSavePath(req: Parameters<Api["pickSavePath"]>[0]): Promise<{ path: string; format: SaveFormat } | null> {
+  const input = h("input", { class: "input", value: req.suggestedName.replace(/\.[^.]+$/, ""), style: "width:100%", autocomplete: "off" }) as HTMLInputElement;
+  const select = h("select", { class: "input", style: "width:100%" },
+    ...req.formats.map((f) => h("option", { value: f, selected: f === req.format }, `${formatInfo(f).label} (.${saveExt(f)})`))) as HTMLSelectElement;
+  const body = [h("label", { class: "field" }, h("span", {}, "File name"), input)];
+  if (req.formats.length > 1) body.push(h("label", { class: "field" }, h("span", {}, "Save as type"), select));
+  const d = openDialog(req.formats.length > 1 ? "Save As" : `Export as ${formatInfo(req.format).label}`, body, [
+    { label: "Cancel", value: "cancel" },
+    { label: "Save", value: "ok", primary: true },
+  ], { width: 420 });
+  setTimeout(() => input.select(), 0);
+  if ((await d.result) !== "ok") return null;
+  const format = (req.formats.length > 1 ? select.value : req.format) as SaveFormat;
+  const ext = saveExt(format);
+  const base = cleanName(input.value.replace(new RegExp(`\\.${ext}$`, "i"), "")) || "Book1";
+  return { path: `new:${base}.${ext}`, format };
+}
+
 async function saveFile(req: Parameters<Api["saveFile"]>[0]): Promise<SaveResult | null> {
-  const ext = EXT[req.format];
-  const loc = req.path ? parseLocation(req.path) : null;
-  if (loc) {
-    await writeTo(loc, req.data, req.encoding);
-    return { path: req.path!, name: baseName(loc.path), format: req.format };
+  let target = req.path ?? null;
+  if (!target) {
+    const picked = await pickSavePath({ suggestedName: req.suggestedName ?? "Book1", format: req.format, formats: [req.format] });
+    if (!picked) return null;
+    target = picked.path;
   }
-  const suggested = (req.suggestedName ?? "Book1").replace(/\.[^.]+$/, "");
-  const typed = await prompt(req.format === "html" ? "Export as web page" : "Save", "File name", suggested);
-  if (typed === null) return null;
-  const name = `${cleanName(typed.replace(/\.(xlsx|xlsm|csv|tsv|html?)$/i, "")) || "Book1"}.${ext}`;
-  const path = await saveNew(name, req.data, req.encoding);
-  if (!path) return null;
-  if (path.startsWith("docs:")) toast(`Saved to Documents ▸ ${DOCS_FOLDER}`, 3000);
-  return { path, name, format: req.format };
+  if (target.startsWith("new:")) {
+    const name = target.slice(4);
+    const path = await saveNew(name, req.data, req.encoding);
+    if (!path) return null;
+    if (path.startsWith("docs:")) toast(`Saved to Documents ▸ ${DOCS_FOLDER}`, 3000);
+    return { path, name, format: req.format };
+  }
+  const loc = parseLocation(target);
+  if (!loc) throw new Error("Can't save to that place.");
+  await writeTo(loc, req.data, req.encoding);
+  return { path: target, name: baseName(loc.path), format: req.format };
 }
 
 /** Sends a copy of a file to another app (email, Drive, WhatsApp…) with Android's share sheet. */
@@ -328,6 +332,7 @@ export const mobileApi: Api = {
   platform: "android",
   openFile,
   saveFile,
+  pickSavePath,
   // Android's print screen prints the page laid out for print, and has "Save as PDF" as a printer.
   exportPdf: async (req) => {
     await AsdNative.print({ name: req.suggestedName?.replace(/\.[^.]+$/, "") || "A.S.D Excel", size: req.page.size, orientation: req.page.orientation });

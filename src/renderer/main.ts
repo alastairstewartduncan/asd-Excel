@@ -18,6 +18,7 @@ import * as ops from "./ops";
 import * as book from "./bookops";
 import logoMark from "./assets/logo-mark.png";
 import { MOBILE } from "./platform";
+import { formatFromName } from "../shared/formats";
 import { buildMobileBar, handleBack } from "./mobile";
 
 async function boot() {
@@ -97,7 +98,7 @@ async function boot() {
   });
   document.addEventListener("drop", (e) => {
     const f = e.dataTransfer?.files?.[0];
-    if (f && /\.(xlsx|xlsm|csv|tsv|txt)$/i.test(f.name)) {
+    if (f && formatFromName(f.name)) {
       e.preventDefault();
       const path = window.api.pathForFile(f);
       if (path) book.openWorkbook(path);

@@ -25,8 +25,9 @@ A spreadsheet for Windows and Android phones with a familiar ribbon layout, Micr
 **Charts** — column, bar, line, area, pie, doughnut and scatter charts from your data. Move, resize and edit them; they're saved in the workbook, printed and exported to PDF.
 
 **Files**
-- Open: Excel workbooks (.xlsx, .xlsm), CSV and tab-separated text (any encoding Excel uses). Drag a file onto the window to open it.
-- Save and export: Excel (.xlsx), CSV, tab-separated text, web page (.html) and PDF.
+- Open: Excel workbooks (.xlsx, .xlsm), Excel templates (.xltx, which open as a new copy), Excel 97-2003 (.xls), Excel binary (.xlsb), OpenDocument (.ods, .fods), Apple Numbers, XML Spreadsheet 2003, SYLK, DIF, dBASE, CSV and tab-separated text. Drag a file onto the window to open it.
+- Save and export: Excel (.xlsx) by default, plus Excel template (.xltx), OpenDocument (.ods, .fods), Excel 97-2003 (.xls), Excel binary (.xlsb), CSV, tab-separated text, web page (.html) and PDF. Save As has a file type list with Excel first.
+- Only Excel (.xlsx and .xltx) keeps everything. OpenDocument keeps values and formulas; .xls and .xlsb keep values, with formulas saved as their results; fonts, colours, borders, charts and notes aren't kept in any of them. Saving a file that's in one of these formats offers to save an Excel copy instead. The other formats use [SheetJS](https://sheetjs.com), loaded only when needed.
 - Excel files keep values, formulas, styles, number formats, merges, column widths, row heights, frozen panes, conditional formatting, filters, notes, links, defined names, page setup and tab colours.
 - Print with page size, orientation, margins, print area, fit to page width, gridlines, headings, headers and footers, and a live preview.
 

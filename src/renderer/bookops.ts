@@ -3,6 +3,8 @@ import type { BookFormat, PdfRequest, SaveFormat } from "../shared/types";
 import { key, unkey } from "./engine/address";
 import { Workbook, newSheet, type Sheet } from "./engine/workbook";
 import { readXlsx, writeXlsx } from "./io/xlsx";
+import { convertFromXlsx, convertToXlsx, isNativeXlsx } from "./io/convert";
+import { SAVE_FORMATS, formatInfo, saveExt } from "../shared/formats";
 import { fillSheetFromText, printRange, readDelimited, sheetToHtml, sniffDelimiter, writeDelimited } from "./io/text";
 import { S, docKey } from "./state";
 import { alertBox, confirmBox, h, openDialog, prompt, toast } from "./ui/dom";
@@ -81,20 +83,41 @@ export async function openWorkbook(path?: string) {
     const f = await window.api.openFile(path);
     if (!f) return;
     const wb = await parseFile(f.format, f.data, f.name);
-    loadWorkbook(wb, { path: f.path, name: f.name, format: f.format });
-    window.api.addRecent(f.path);
-    if (f.format !== "xlsx") toast(`Opened ${f.name}. Save as Excel (.xlsx) to keep formatting and formulas.`, 4000);
+    const info = formatInfo(f.format);
+    if (f.format === "xltx") {
+      // Like Excel, a template opens as a new untitled workbook.
+      loadWorkbook(wb, { path: null, name: f.name.replace(/\.[^.]+$/, ""), format: "xlsx" });
+      toast(`New workbook from the ${f.name} template`);
+      return;
+    }
+    loadWorkbook(wb, { path: info.canSave ? f.path : null, name: f.name, format: f.format });
+    if (f.path) window.api.addRecent(f.path);
+    if (f.format === "csv" || f.format === "tsv") toast(`Opened ${f.name}. Save as Excel (.xlsx) to keep formatting and formulas.`, 4000);
+    else if (!info.keepsEverything) toast(`Opened ${f.name} (${info.label}). Save as Excel (.xlsx) to keep any formatting you add.`, 4500);
   } catch (err) {
     alertBox("Couldn't open the file", cleanError(err));
   }
 }
 
 async function parseFile(format: BookFormat, data: string, name: string): Promise<Workbook> {
-  if (format === "xlsx") {
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-    return readXlsx(bytes.buffer, defaults());
+  if (format === "csv" || format === "tsv") {
+    const delim = format === "tsv" && !/\.txt$/i.test(name) ? "\t" : undefined;
+    return readDelimited(data, name, delim, S.settings.currencySymbol, defaults());
   }
-  return readDelimited(data, name, format === "tsv" ? "\t" : undefined, S.settings.currencySymbol, defaults());
+  if (isNativeXlsx(format)) {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    try {
+      return await readXlsx(bytes.buffer, defaults());
+    } catch (err) {
+      // A zip that isn't really .xlsx (e.g. an .ods without its extension): let SheetJS try.
+      try {
+        return await readXlsx(await convertToXlsx(data), defaults());
+      } catch {
+        throw err;
+      }
+    }
+  }
+  return readXlsx(await convertToXlsx(data), defaults());
 }
 
 /** Data → Import: adds the sheets of another file to this workbook. */
@@ -102,7 +125,7 @@ export async function importIntoSheet() {
   try {
     const f = await window.api.openFile();
     if (!f) return;
-    if (f.format === "xlsx") {
+    if (f.format !== "csv" && f.format !== "tsv") {
       const other = await parseFile(f.format, f.data, f.name);
       S.wb.transact("Import", () => {
         for (const sh of other.sheets) {
@@ -121,7 +144,7 @@ export async function importIntoSheet() {
         const base = name;
         while (S.wb.sheetByName(name)) name = `${base} (${n++})`;
         const sh = S.wb.addSheet(name);
-        fillSheetFromText(S.wb, sh, f.data, f.format === "tsv" ? "\t" : sniffDelimiter(f.data), S.settings.currencySymbol);
+        fillSheetFromText(S.wb, sh, f.data, f.format === "tsv" && !/\.txt$/i.test(f.name) ? "\t" : sniffDelimiter(f.data), S.settings.currencySymbol);
         S.wb.active = S.wb.sheets.indexOf(sh);
       });
     }
@@ -156,34 +179,66 @@ export async function serialise(format: SaveFormat, wb: Workbook = S.wb): Promis
       return { data: writeDelimited(wb, wb.sheet, "\t"), encoding: "utf8" };
     case "html":
       return { data: sheetToHtml(wb, wb.sheet, { page: true, gridlines: true, title: S.file.name }), encoding: "utf8" };
+    default:
+      // Other workbook formats are converted from the app's own .xlsx.
+      return convertFromXlsx(await writeXlsx(wb), format);
   }
+}
+
+/** What a format without formatting does keep. */
+const keeps = (f: SaveFormat) => (formatInfo(f).keepsFormulas ? "values and formulas" : "values (formulas as their results)");
+
+const isSaveFormat = (f: string): f is SaveFormat => (SAVE_FORMATS as string[]).includes(f);
+
+/** Asks where to save, Excel (.xlsx) first unless another format is asked for. */
+async function askWhere(format: SaveFormat, formats: SaveFormat[] = SAVE_FORMATS.filter((f) => f !== "html")) {
+  const base = S.file.name.replace(/\.[^.]+$/, "") || "Book1";
+  return window.api.pickSavePath({ suggestedName: `${base}.${saveExt(format)}`, format, formats });
 }
 
 export async function saveWorkbook(saveAs = false, format?: SaveFormat): Promise<boolean> {
   if (isEditing() && !commitEdit(0, 0)) return false;
-  const target = format ?? (S.file.format === "html" ? "xlsx" : S.file.format);
-  const askPath = saveAs || !S.file.path || target !== S.file.format;
-  if (!askPath && (target === "csv" || target === "tsv") && S.wb.sheets.length > 1) {
+  const current = S.file.format;
+  // Save keeps the file's own format when the app can write it; new files and Save As default to Excel.
+  let target: SaveFormat = format ?? (!saveAs && S.file.path && isSaveFormat(current) && current !== "html" ? current : "xlsx");
+  let path: string | null = saveAs || !S.file.path || target !== current ? null : S.file.path;
+  if (path && (target === "csv" || target === "tsv") && S.wb.sheets.length > 1 && !S.file.keepFormat) {
     const ok = await confirmBox("Save as CSV", `CSV keeps only the current sheet (${S.wb.sheet.name}) and no formatting. Save it anyway? Choose File ▸ Save As ▸ Excel to keep everything.`, "Save CSV");
     if (!ok) return false;
+    S.file.keepFormat = true;
+  } else if (path && !formatInfo(target).keepsEverything && !S.file.keepFormat) {
+    const info = formatInfo(target);
+    const d = openDialog("Keep this format?", h("p", {}, `${S.file.name} is in ${info.label} format. Saving in it keeps ${keeps(target)}, but not fonts, colours, borders, charts or notes. Save an Excel workbook (.xlsx) instead to keep everything.`), [
+      { label: "Cancel", value: "cancel" },
+      { label: `Keep .${saveExt(target)}`, value: "keep" },
+      { label: "Save as Excel (.xlsx)", value: "xlsx", primary: true },
+    ], { width: 480 });
+    const choice = await d.result;
+    if (choice === "cancel") return false;
+    if (choice === "xlsx") {
+      target = "xlsx";
+      path = null;
+    } else S.file.keepFormat = true;
   }
   try {
+    if (!path) {
+      const picked = await askWhere(target);
+      if (!picked) return false;
+      path = picked.path;
+      target = picked.format;
+    }
     const { data, encoding } = await serialise(target);
-    const res = await window.api.saveFile({
-      path: askPath ? null : S.file.path,
-      suggestedName: S.file.name,
-      format: target,
-      data,
-      encoding,
-    });
+    const res = await window.api.saveFile({ path, suggestedName: S.file.name, format: target, data, encoding });
     if (!res) return false;
-    S.file = { path: res.path, name: res.name, format: res.format };
+    const keep = res.path === S.file.path && res.format === S.file.format ? S.file.keepFormat : undefined;
+    S.file = { path: res.path, name: res.name, format: res.format, keepFormat: keep };
     markDirty(false);
     window.api.addRecent(res.path);
     window.api.addVersion(docKey(), snapshot());
     window.api.writeRecovery(null);
     toast(`Saved ${res.name}`);
     if (res.format === "csv" || res.format === "tsv") toast("Saved as text: only the current sheet's values are kept in this format.", 4500);
+    else if (!formatInfo(res.format).keepsEverything) toast(`Saved as ${formatInfo(res.format).label}: ${keeps(res.format)} kept, formatting isn't.`, 4500);
     return true;
   } catch (err) {
     alertBox("Couldn't save", cleanError(err));
@@ -193,10 +248,13 @@ export async function saveWorkbook(saveAs = false, format?: SaveFormat): Promise
 
 export async function exportAs(format: SaveFormat) {
   try {
-    const { data, encoding } = await serialise(format);
     const base = S.file.name.replace(/\.[^.]+$/, "");
-    const suggestedName = format === "xlsx" || S.wb.sheets.length === 1 ? base : `${base} - ${S.wb.sheet.name}`;
-    const res = await window.api.saveFile({ path: null, suggestedName, format, data, encoding });
+    const wholeBook = !["csv", "tsv", "html"].includes(format) || S.wb.sheets.length === 1;
+    const suggestedName = `${wholeBook ? base : `${base} - ${S.wb.sheet.name}`}.${saveExt(format)}`;
+    const picked = await window.api.pickSavePath({ suggestedName, format, formats: [format] });
+    if (!picked) return;
+    const { data, encoding } = await serialise(picked.format);
+    const res = await window.api.saveFile({ path: picked.path, suggestedName, format: picked.format, data, encoding });
     if (res) toast(`Exported ${res.name}`);
   } catch (err) {
     alertBox("Couldn't export", cleanError(err));
@@ -210,7 +268,7 @@ export async function shareCopy(format: SaveFormat = "xlsx") {
   try {
     const { data, encoding } = await serialise(format);
     const base = S.file.name.replace(/\.[^.]+$/, "") || "Book1";
-    await window.api.shareFile(`${base}.${format}`, data, encoding);
+    await window.api.shareFile(`${base}.${saveExt(format)}`, data, encoding);
   } catch (err) {
     if (/cancel/i.test(String(err))) return;
     alertBox("Couldn't share", cleanError(err));

@@ -142,6 +142,24 @@ const reopened = await win.evaluate(() => {
 });
 check("Re-opened workbook keeps formulas, formats and chart", reopened.sheets === 2 && reopened.f === "SUM(B2:B5)" && reopened.v === 5030.5 && /£/.test(reopened.fmt ?? "") && reopened.bold && reopened.charts === 1, JSON.stringify(reopened));
 
+// Other formats: export OpenDocument and Excel 97-2003, then open them again.
+await win.evaluate(() => window.asd.run("file.export.ods"));
+await win.evaluate(() => window.asd.run("file.export.xls"));
+await win.waitForTimeout(1500);
+const ods = path.join(out, "Book1.ods");
+const xls = path.join(out, "Book1.xls");
+check("Exported ODS and XLS", existsSync(ods) && existsSync(xls) && statSync(ods).size > 1000 && statSync(xls).size > 1000);
+for (const [file, wantFormula] of [[ods, true], [xls, false]]) {
+  await win.evaluate((p) => window.asd.book.openWorkbook(p), file);
+  await win.waitForTimeout(1200);
+  const r = await win.evaluate(() => {
+    const { S } = window.asd;
+    const sh = S.wb.sheets[0];
+    return { name: S.file.name, sheets: S.wb.sheets.length, f: S.wb.getCell(sh, 5, 1)?.f, v: S.wb.value(sh, 5, 1) };
+  });
+  check(`Opened ${path.basename(file)}`, r.sheets === 2 && r.v === 5030.5 && (!wantFormula || r.f === "SUM(B2:B5)"), JSON.stringify(r));
+}
+
 // Templates and backstage.
 await win.click(".file-tab");
 await win.waitForTimeout(300);

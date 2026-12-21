@@ -7,6 +7,7 @@ import { templateGallery } from "../dialogs";
 import { focusGrid } from "../grid/grid";
 import logoMark from "../assets/logo-mark.png";
 import { MOBILE } from "../platform";
+import { formatInfo } from "../../shared/formats";
 
 let root: HTMLElement;
 let content: HTMLElement;
@@ -66,7 +67,7 @@ async function show(id: string) {
       content.append(
         h("h1", {}, "Open"),
         h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run("file.open"); } }, icon("FolderOpen", 28),
-          h("div", {}, h("strong", {}, "Browse"), h("div", { class: "muted small" }, "Excel workbooks (.xlsx, .xlsm), CSV and tab-separated text files"))),
+          h("div", {}, h("strong", {}, "Browse"), h("div", { class: "muted small" }, "Excel (.xlsx, .xlsm, .xls, .xlsb, .xltx), OpenDocument (.ods), Numbers, CSV, text and more"))),
         h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run("file.importCsv"); } }, icon("FileInput", 28),
           h("div", {}, h("strong", {}, "Import CSV into a new sheet"), h("div", { class: "muted small" }, "Adds the file's data to this workbook as another sheet"))),
         h("h2", {}, "Recent"),
@@ -79,10 +80,10 @@ async function show(id: string) {
           h("div", {}, h("strong", {}, "Share a copy"), h("div", { class: "muted small" }, "Send the workbook by email, WhatsApp, Drive or any other app.")))] : []),
         ...([
           ["file.pdf", "PDF", "Fixed layout for sharing and printing, using the sheet's page setup.", "FileDown"],
-          ["file.export.xlsx", "Excel workbook (.xlsx)", "Opens in Microsoft Excel, Google Sheets, Numbers and LibreOffice.", "FileSpreadsheet"],
-          ["file.export.csv", "CSV (comma separated)", "The current sheet's values, for importing into other programs.", "FileText"],
-          ["file.export.tsv", "Text (tab separated)", "The current sheet's values separated by tabs.", "FileText"],
-          ["file.export.html", "Web page (.html)", "The current sheet as a formatted table, for publishing or emailing.", "Globe"],
+          ...(["xlsx", "ods", "xls", "xlsb", "xltx", "fods", "csv", "tsv", "html"] as const).map((f) => {
+            const info = formatInfo(f);
+            return [`file.export.${f}`, `${info.label} (.${info.ext[0]})`, info.description, f === "html" ? "Globe" : f === "csv" || f === "tsv" ? "FileText" : f === "xltx" ? "LayoutTemplate" : "FileSpreadsheet"] as const;
+          }),
         ] as const).map(([cmd, title, desc, ico]) =>
           h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run(cmd); } }, icon(ico, 28), h("div", {}, h("strong", {}, title), h("div", { class: "muted small" }, desc)))));
       break;

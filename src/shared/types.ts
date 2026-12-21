@@ -1,17 +1,15 @@
 // Types shared by the main process, the preload bridge and the renderer.
 import type { ModelInfo } from "./providers";
 
-/** Formats the app can open. */
-export type BookFormat = "xlsx" | "csv" | "tsv";
-/** Formats the app can save or export (PDF is handled separately). */
-export type SaveFormat = BookFormat | "html";
+import type { BookFormat, SaveFormat } from "./formats";
+export type { BookFormat, SaveFormat } from "./formats";
 export type ExportFormat = SaveFormat | "pdf";
 
 export interface OpenedFile {
   path: string;
   name: string;
   format: BookFormat;
-  /** Base64 for xlsx; UTF-8 text for the rest. */
+  /** UTF-8 text for CSV and tab-separated files; base64 bytes for the rest. */
   data: string;
   encoding: "base64" | "utf8";
 }
@@ -132,6 +130,8 @@ export interface Api {
   platform: string;
   openFile(path?: string): Promise<OpenedFile | null>;
   saveFile(req: SaveRequest): Promise<SaveResult | null>;
+  /** Asks where to save and in which format (the Save As window). */
+  pickSavePath(req: { suggestedName: string; format: SaveFormat; formats: SaveFormat[] }): Promise<{ path: string; format: SaveFormat } | null>;
   exportPdf(req: PdfRequest): Promise<string | null>;
   print(req: PrintRequest): Promise<PrintResult>;
   printPreview(req: PdfRequest): Promise<string>;

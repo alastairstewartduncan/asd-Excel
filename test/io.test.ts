@@ -89,3 +89,46 @@ describe("AI answers", () => {
     expect(extractTable("| Name | Qty |\n|---|---:|\n| Tea | 2 |\n| **Cake** | 3 |\n\nDone.")).toEqual([["Name", "Qty"], ["Tea", "2"], ["Cake", "3"]]);
   });
 });
+
+describe("other workbook formats", async () => {
+  const { convertFromXlsx, convertToXlsx } = await import("../src/renderer/io/convert");
+  const { formatFromName, saveFormatFromName } = await import("../src/shared/formats");
+  const toB64 = (s: string, enc: "base64" | "utf8") => (enc === "base64" ? s : Buffer.from(s, "utf8").toString("base64"));
+
+  for (const format of ["ods", "xls", "xlsb", "fods", "xltx"] as const) {
+    it(`saves and re-opens ${format} with values and sheets`, async () => {
+      const out = await convertFromXlsx(await writeXlsx(sample()), format);
+      const back = format === "xltx"
+        ? await readXlsx(Uint8Array.from(Buffer.from(out.data, "base64")).buffer as ArrayBuffer, defaults)
+        : await readXlsx(await convertToXlsx(toB64(out.data, out.encoding)), defaults);
+      expect(back.sheets.map((s) => s.name)).toEqual(["Data", "Summary"]);
+      const [sh, sum] = back.sheets;
+      expect(back.value(sh, 1, 0)).toBe("Tea");
+      expect(back.value(sh, 3, 1)).toBe(6.25);
+      expect(back.value(sum, 0, 0)).toBe(12.5);
+      // SheetJS's free edition writes .xls and .xlsb with results only; the others keep formulas.
+      const keepsFormulas = format !== "xls" && format !== "xlsb";
+      expect(back.getCell(sh, 3, 1)?.f).toBe(keepsFormulas ? "SUM(B2:B3)" : undefined);
+      expect(back.getCell(sum, 0, 0)?.f).toBe(keepsFormulas ? "Data!B4*2" : undefined);
+    });
+  }
+
+  it("marks .xltx as a template", async () => {
+    const { default: JSZip } = await import("jszip");
+    const out = await convertFromXlsx(await writeXlsx(sample()), "xltx");
+    const zip = await JSZip.loadAsync(Buffer.from(out.data, "base64"));
+    expect(await zip.file("[Content_Types].xml")!.async("string")).toContain("spreadsheetml.template.main+xml");
+  });
+
+  it("works out formats from names and file contents", () => {
+    expect(formatFromName("Budget.XLS")).toBe("xls");
+    expect(formatFromName("plan.ods")).toBe("ods");
+    expect(formatFromName("Sales.numbers")).toBe("numbers");
+    expect(formatFromName("old.xlsm")).toBe("xlsx");
+    expect(formatFromName("notes.pdf")).toBeNull();
+    expect(formatFromName("document", "0M8R4KGxGuEAAAA")).toBe("xls");
+    expect(formatFromName("document", "UEsDBBQA")).toBe("xlsx");
+    expect(saveFormatFromName("C:\\\\x\\\\Book1.ods")).toBe("ods");
+    expect(saveFormatFromName("Book1.numbers")).toBeNull();
+  });
+});
