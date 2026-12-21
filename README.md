@@ -2,7 +2,7 @@
 
 # A.S.D Excel
 
-A Windows spreadsheet with a familiar ribbon layout, Microsoft Excel (.xlsx) and CSV support, 180+ formulas, charts, filters, conditional formatting, templates, printing and a built-in AI data assistant. It's the companion to [A.S.D Wordprocessing](https://github.com/alastairstewartduncan/asdwordprocessing) and shares its look, settings and AI providers.
+A spreadsheet for Windows and Android phones with a familiar ribbon layout, Microsoft Excel (.xlsx) and CSV support, 180+ formulas, charts, filters, conditional formatting, templates, printing and a built-in AI data assistant. It's the companion to [A.S.D Wordprocessing](https://github.com/alastairstewartduncan/asdwordprocessing) and shares its look, settings and AI providers.
 
 ## Features
 
@@ -44,6 +44,28 @@ Download the latest installer (`ASD-Excel-Setup-x.y.z.exe`) or the portable `.ex
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
 
+## Android phone app
+
+The same app, with the same formula engine, file support, templates and AI assistant, laid out for a phone:
+
+- The ribbon sits at the bottom within reach of your thumb; tap the open tab to fold it away. Undo, redo, save, AI and a menu are in the green bar at the top.
+- **Touch:** swipe to scroll, pinch to zoom, tap a cell to select it, tap it again (or double-tap) to type. Drag the round handle to select more cells, drag across the row or column headings to select rows or columns, and press and hold for the cell menu (cut, copy, paste, insert, delete, sort, filter, notes, AI). The back button closes menus, dialogs and panes.
+- **Files:** opens .xlsx, .xlsm, CSV and text files from the phone, Google Drive or any file app, and from email attachments or the Files app with **Open with A.S.D Excel**. Saves into **Documents ▸ A.S.D Excel** (visible in the Files app). **Share a copy** sends the workbook by email, WhatsApp, Drive and so on.
+- **Print or save as PDF** uses Android's own print screen.
+- AI keys are kept in the app's private storage on the phone.
+
+### Install on your phone
+
+1. On your phone, open the repository's latest **Release** and download `ASD-Excel-x.y.z.apk` (or download the "ASD-Excel-Android" artifact from the latest "Build Android app" run in **Actions** and unzip it).
+2. Open the downloaded file. Android asks you to allow installing apps from your browser or Files app the first time; allow it and tap **Install**.
+3. The app checks GitHub releases when it starts and offers newer APKs as they come out.
+
+Needs Android 8 or newer.
+
+### Signing
+
+Android only installs an update over the app when both are signed with the same key. Add the key to the repository once under **Settings ▸ Secrets and variables ▸ Actions**: `ANDROID_KEYSTORE_BASE64` (the keystore file, base64), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` (plus `ANDROID_KEY_PASSWORD` if the key has its own password). Without them, the workflow signs with a temporary debug key and warns.
+
 ## Set up the AI assistant
 
 Open **AI ▸ AI Settings** (or click the provider name at the top of the AI pane) and pick a provider.
@@ -74,9 +96,16 @@ npm run dev          # build and launch the app
 npm test             # unit tests (formula engine, number formats, xlsx/csv round trips)
 npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
 npm run dist         # build the Windows installer into release/ (run on Windows)
+
+# Android (needs Node.js 24+, Java 21 and the Android SDK)
+npm run test:mobile  # builds the phone version and drives it in a phone-sized touch browser
+npm run android:sync # build the phone version into android/ (then open android/ in Android Studio)
+npm run android:apk  # build a release APK into android/app/build/outputs/apk/release
 ```
 
-To publish a new version, bump `version` in `package.json`, then create a release on GitHub (Releases ▸ Draft a new release, with a new tag such as `v0.2.0`). The workflow builds the installer and portable app and attaches them to the release.
+The Android app is a [Capacitor](https://capacitorjs.com) wrapper round the same page as the Windows app: `src/mobile` replaces Electron's bridge (files, settings, printing, sharing, AI) and adds the phone styles, and `android/` holds the native project, including a small plugin for printing, links and files opened from other apps.
+
+To publish a new version, bump `version` in `package.json`, then create a release on GitHub (Releases ▸ Draft a new release, with a new tag such as `v0.2.0`). The workflows build the Windows installer, the portable app and the Android APK and attach them to the release.
 
 Project layout:
 

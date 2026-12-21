@@ -1,0 +1,8 @@
+{
+  "appId": "uk.co.aduncan.asdexcel",
+  "appName": "A.S.D Excel",
+  "webDir": "dist-mobile",
+  "android": {
+    "backgroundColor": "#107c41"
+  }
+}

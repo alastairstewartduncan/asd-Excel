@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#0b5a2f" />
+    <!-- Capacitor adds its bridge as an inline script; AI providers and GitHub (updates) are reached over the network. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https: http:; object-src blob:; frame-src blob:" />
+    <title>A.S.D Excel</title>
+  </head>
+  <body>
+    <div id="splash" class="splash">
+      <div class="splash-inner">
+        <img src="../renderer/assets/logo-mark.png" alt="" width="96" height="96" />
+        <div class="splash-1">A.S.D</div>
+        <div class="splash-2">Excel</div>
+        <div class="splash-bar"><span></span></div>
+      </div>
+    </div>
+    <div id="app"></div>
+    <script type="module" src="./entry.ts"></script>
+  </body>
+</html>

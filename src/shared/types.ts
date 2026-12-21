@@ -166,4 +166,6 @@ export interface Api {
   toggleFullscreen(): void;
   pathForFile(file: File): string;
   openExternal(url: string): void;
+  /** Android only: sends a copy of a file to another app with the share sheet. */
+  shareFile?(name: string, data: string, encoding: "base64" | "utf8"): Promise<void>;
 }

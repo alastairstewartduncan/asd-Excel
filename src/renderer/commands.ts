@@ -120,6 +120,7 @@ const C: Command[] = [
   { id: "file.export.csv", label: "Export sheet as CSV (.csv)", icon: "FileText", group: "File", run: () => book.exportAs("csv") },
   { id: "file.export.tsv", label: "Export sheet as tab-separated text", icon: "FileText", group: "File", run: () => book.exportAs("tsv") },
   { id: "file.export.html", label: "Export sheet as web page (.html)", icon: "Globe", group: "File", run: () => book.exportAs("html") },
+  { id: "file.share", label: "Share a copy…", icon: "Share2", group: "File", run: () => book.shareCopy(), enabled: () => !!window.api.shareFile },
   { id: "file.importCsv", label: "Import CSV into a new sheet…", icon: "FileInput", group: "Data", run: () => book.importIntoSheet() },
   { id: "file.history", label: "Version history…", icon: "History", group: "File", run: () => book.showVersionHistory() },
   { id: "file.options", label: "Options…", icon: "Settings", group: "File", run: () => dlg.showOptions() },

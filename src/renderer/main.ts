@@ -17,6 +17,8 @@ import { initFilter } from "./features/filter";
 import * as ops from "./ops";
 import * as book from "./bookops";
 import logoMark from "./assets/logo-mark.png";
+import { MOBILE } from "./platform";
+import { buildMobileBar, handleBack } from "./mobile";
 
 async function boot() {
   S.settings = await window.api.getSettings();
@@ -32,7 +34,7 @@ async function boot() {
       const c = COMMANDS.get(id)!;
       return h("button", { class: "qat-btn", "data-cmd": id, title: `${c.label}${c.shortcut ? ` (${c.shortcut})` : ""}`, onclick: () => run(id) }, icon(c.icon!, 15));
     }));
-  const titlebar = h("header", { class: "titlebar" },
+  const titlebar = MOBILE ? buildMobileBar() : h("header", { class: "titlebar" },
     h("img", { class: "logo", src: logoMark, alt: "", title: "A.S.D Excel" }),
     qat,
     h("div", { class: "title-text", id: "title-text" }),
@@ -44,6 +46,8 @@ async function boot() {
   // ----- grid -----
   const gridHost = h("div", { class: "grid-host", id: "grid-host" });
   const gridInput = h("textarea", { id: "grid-input", class: "grid-input", "aria-label": "Spreadsheet", spellcheck: false, autocomplete: "off", tabindex: "0" }) as HTMLTextAreaElement;
+  // On phones the on-screen keyboard only opens when typing in a cell, not just for selecting one.
+  if (MOBILE) gridInput.setAttribute("inputmode", "none");
   gridHost.append(gridInput);
   const sheetArea = h("div", { class: "sheet-area" }, buildFormulaBar(), gridHost);
 
@@ -62,16 +66,22 @@ async function boot() {
     h("button", { class: "st-item st-btn zoom-pct", id: "st-zoom", title: "Zoom to 100%", onclick: () => run("view.zoom100") }));
 
   const workspace = h("main", { class: "workspace" }, sheetArea, buildAiPanel());
-  app.append(titlebar, ribbon, workspace, buildSheetTabs(), status, buildBackstage());
+  // On phones the ribbon sits at the bottom, within reach of a thumb.
+  if (MOBILE) app.append(titlebar, workspace, buildSheetTabs(), status, ribbon, buildBackstage());
+  else app.append(titlebar, ribbon, workspace, buildSheetTabs(), status, buildBackstage());
 
   createGrid(gridHost);
   buildCellEditor(gridHost);
   initCharts(gridHost);
   initFilter();
   wireGridHooks();
+  if (MOBILE) {
+    document.body.classList.add("mobile");
+    (await import("./grid/touch")).initTouch();
+  }
   buildRibbon(ribbon, () => openBackstage());
   S.refresh = scheduleRefresh;
-  (window as unknown as { asd: unknown }).asd = { S, run, ops, book, commands: COMMANDS }; // handy for debugging and tests
+  (window as unknown as { asd: unknown }).asd = { S, run, ops, book, commands: COMMANDS, handleBack }; // handy for debugging and tests
 
   wireKeyboard(gridInput);
   wireClipboard(gridInput);

@@ -1,0 +1,89 @@
+name: Build Android app
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Capacitor command line needs Node 24; Gradle for Android needs Java 21.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Phone smoke test
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:mobile
+
+      - name: Copy the web app into the Android project
+        run: npx cap sync android
+
+      # Signs with the key in the repository's secrets when they are set (see README),
+      # so each new APK installs over the last one.
+      - name: Put the signing key in place
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          version=$(node -p "require('../package.json').version")
+          mkdir -p ../release
+          cp app/build/outputs/apk/release/app-release.apk "../release/ASD-Excel-${version}.apk"
+          if [ -z "$ANDROID_KEYSTORE_FILE" ]; then echo "::warning::No signing key in the repository secrets: this APK is signed with a temporary debug key."; fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASD-Excel-Android
+          path: release/*.apk
+          if-no-files-found: error
+
+      - name: Upload phone screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-screenshots
+          path: test-output/mobile/*.png
+          if-no-files-found: ignore
+
+      # When you publish a release on GitHub, the APK is attached to it, and the app offers it as an update.
+      - name: Attach to GitHub release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: release/*.apk

@@ -203,6 +203,20 @@ export async function exportAs(format: SaveFormat) {
   }
 }
 
+/** Android: sends a copy of the workbook (or the sheet, for text formats) to another app. */
+export async function shareCopy(format: SaveFormat = "xlsx") {
+  if (!window.api.shareFile) return;
+  if (isEditing() && !commitEdit(0, 0)) return;
+  try {
+    const { data, encoding } = await serialise(format);
+    const base = S.file.name.replace(/\.[^.]+$/, "") || "Book1";
+    await window.api.shareFile(`${base}.${format}`, data, encoding);
+  } catch (err) {
+    if (/cancel/i.test(String(err))) return;
+    alertBox("Couldn't share", cleanError(err));
+  }
+}
+
 // ---------- printing & PDF ----------
 
 const PAPER_MM: Record<string, [number, number]> = { A4: [210, 297], A3: [297, 420], A5: [148, 210], Letter: [215.9, 279.4], Legal: [215.9, 355.6] };
@@ -310,7 +324,8 @@ export async function printWorkbook(opts: PrintOptions = {}) {
   const res = await withPrintLayout(() =>
     window.api.print({ page: { size: p.size, orientation: p.orientation, margins: p.margins }, deviceName: opts.deviceName, copies: opts.copies, showDialog: opts.showDialog, pageRanges: ranges }), opts.all);
   if (res.ok) {
-    toast(opts.deviceName && !opts.showDialog ? `Sent to ${opts.deviceName}` : "Sent to printer");
+    // On Android the phone's print screen is now open and reports for itself.
+    if (window.api.platform !== "android") toast(opts.deviceName && !opts.showDialog ? `Sent to ${opts.deviceName}` : "Sent to printer");
     return true;
   }
   if (/cancel/i.test(res.reason)) return false;

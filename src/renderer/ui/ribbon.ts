@@ -9,6 +9,7 @@ import { CHART_TYPES } from "../features/charts";
 import { focusGrid } from "../grid/grid";
 import { startEdit } from "../grid/editor";
 import * as ops from "../ops";
+import { MOBILE } from "../platform";
 
 type Control = HTMLElement;
 type MenuItem = Parameters<typeof popupMenu>[1][number];
@@ -132,7 +133,16 @@ function comboBox(opts: { id: string; className: string; title: string; items: (
     if (!open) {
       document.querySelectorAll(".combo-list").forEach((l) => l.remove());
       const r = wrap.getBoundingClientRect();
-      Object.assign(list.style, { left: `${r.left}px`, top: `${r.bottom + 1}px`, minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px` });
+      // Open upwards when there's more room above (the ribbon is at the bottom of the screen on phones).
+      const below = window.innerHeight - r.bottom - 8;
+      const up = below < 240 && r.top > below;
+      Object.assign(list.style, {
+        left: `${Math.max(4, Math.min(r.left, window.innerWidth - Math.max(r.width, 240) - 4))}px`,
+        top: up ? "" : `${r.bottom + 1}px`,
+        bottom: up ? `${window.innerHeight - r.top + 1}px` : "",
+        maxHeight: `${Math.min(360, up ? r.top - 8 : below)}px`,
+        minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px`,
+      });
       document.body.append(list);
       open = true;
     }
@@ -482,9 +492,22 @@ export function buildRibbon(container: HTMLElement, onFile: () => void) {
 }
 
 export function selectTab(id: string) {
+  const body = document.body;
+  if (MOBILE) {
+    // On phones the ribbon sits at the bottom; tapping the open tab folds it away to give the grid more room.
+    if (id === activeTab && panels.get(id)?.classList.contains("active") && !body.classList.contains("ribbon-collapsed")) {
+      body.classList.add("ribbon-collapsed");
+      S.refresh();
+      return;
+    }
+    if (body.classList.contains("ribbon-collapsed")) {
+      body.classList.remove("ribbon-collapsed");
+      S.refresh();
+    }
+  }
   activeTab = id;
-  document.body.classList.remove("ribbon-peek");
-  if (document.body.classList.contains("ribbon-collapsed")) document.body.classList.add("ribbon-peek");
+  body.classList.remove("ribbon-peek");
+  if (!MOBILE && body.classList.contains("ribbon-collapsed")) body.classList.add("ribbon-peek");
   document.querySelectorAll<HTMLElement>(".rb-tab[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
   panels.forEach((p, k) => p.classList.toggle("active", k === id));
 }
