@@ -36,6 +36,9 @@ export interface Hit {
   filterButton?: boolean;
 }
 
+/** How close (in pixels) a pointer must be to a header edge to resize it; fingers need more room. */
+export const hitSlop = { edge: 4 };
+
 /** Hooks other modules plug into. */
 export const gridHooks = {
   dblClick: (_row: number, _col: number) => {},
@@ -780,16 +783,16 @@ export function hitTest(clientX: number, clientY: number): Hit {
     const right = colX(v, col) + v.X.size(col);
     const left = colX(v, col);
     let edge: number | undefined;
-    if (Math.abs(x - right) <= 4) edge = col;
-    else if (Math.abs(x - left) <= 3 && col > 0) edge = prevVisible(v.X, col);
+    if (Math.abs(x - right) <= hitSlop.edge) edge = col;
+    else if (Math.abs(x - left) <= hitSlop.edge - 1 && col > 0) edge = prevVisible(v.X, col);
     return { area: "col", row, col, edge };
   }
   if (x < v.hdrW) {
     const bottom = rowY(v, row) + v.Y.size(row);
     const top = rowY(v, row);
     let edge: number | undefined;
-    if (Math.abs(y - bottom) <= 3) edge = row;
-    else if (Math.abs(y - top) <= 2 && row > 0) edge = prevVisible(v.Y, row);
+    if (Math.abs(y - bottom) <= hitSlop.edge - 1) edge = row;
+    else if (Math.abs(y - top) <= hitSlop.edge - 2 && row > 0) edge = prevVisible(v.Y, row);
     return { area: "row", row, col, edge };
   }
   const cr = clampToExtent(curRange());

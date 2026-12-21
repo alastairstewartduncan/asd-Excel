@@ -13,6 +13,7 @@ const api: Api = {
   platform: process.platform,
   openFile: (path) => ipcRenderer.invoke("file:open", path),
   saveFile: (req) => ipcRenderer.invoke("file:save", req),
+  pickSavePath: (req) => ipcRenderer.invoke("file:pickSavePath", req),
   exportPdf: (req) => ipcRenderer.invoke("file:exportPdf", req),
   print: (req) => ipcRenderer.invoke("file:print", req),
   printPreview: (req) => ipcRenderer.invoke("print:preview", req),

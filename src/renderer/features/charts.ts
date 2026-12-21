@@ -432,8 +432,9 @@ function makeBox(id: string): HTMLElement {
       }
     };
     const onUp = (ev: MouseEvent) => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       el.style.transform = "";
       if (!moved) return;
       const dx = (ev.clientX - start.x) / S.zoom;
@@ -449,11 +450,13 @@ function makeBox(id: string): HTMLElement {
         }
       });
     };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
-  el.addEventListener("mousedown", (e) => drag(e, "move"));
-  handle.addEventListener("mousedown", (e) => drag(e, "resize"));
+  // Pointer events, so charts move and resize with a finger as well as a mouse.
+  el.addEventListener("pointerdown", (e) => drag(e, "move"));
+  handle.addEventListener("pointerdown", (e) => drag(e, "resize"));
   return el;
 }
 

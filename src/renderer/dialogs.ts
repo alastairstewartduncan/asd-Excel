@@ -1135,7 +1135,7 @@ export function showAbout() {
     h("img", { class: "about-logo", src: logoLockup, alt: "A.S.D Excel" }),
     h("p", { class: "muted", style: "text-align:center" }, `Version ${__APP_VERSION__}  ·  `,
       h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); import("./features/updates").then((m) => m.checkForUpdatesNow()); } }, "Check for updates")),
-    h("p", {}, "A spreadsheet for Windows that opens and saves Excel (.xlsx) and CSV files, with formulas, charts, filters, conditional formatting, templates, printing and an AI assistant."),
+    h("p", {}, "A spreadsheet for Windows and Android that opens and saves Excel (.xlsx, .xls, .xlsb, .xltx), OpenDocument (.ods) and CSV files, opens Numbers files too, with formulas, charts, filters, conditional formatting, templates, printing and an AI assistant."),
     h("p", { class: "muted small" }, "Copyright © 2026 Alastair Duncan. Built with Electron and ExcelJS. Excel is a trademark of Microsoft; this app is not affiliated with Microsoft."),
   ], undefined, { width: 460 });
 }

@@ -5,28 +5,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { AppSettings, AiSettings } from "../shared/types";
 import { PROVIDERS } from "../shared/providers";
+import { DEFAULT_SETTINGS, mergeStored, type StoredSettings } from "../shared/defaults";
 
-type StoredSettings = Omit<AppSettings, "ai"> & { ai: Omit<AiSettings, "keys"> };
-
-export const DEFAULT_SETTINGS: StoredSettings = {
-  ai: {
-    provider: "anthropic",
-    models: Object.fromEntries(PROVIDERS.map((p) => [p.id, p.defaultModel])),
-    urls: {},
-    freeOnly: false,
-  },
-  authorName: "",
-  autosave: true,
-  darkMode: false,
-  defaultFont: "Aptos Narrow",
-  defaultFontSize: 11,
-  currencySymbol: "£",
-  defaultPage: {
-    size: "A4",
-    orientation: "portrait",
-    margins: { top: 19.1, right: 17.8, bottom: 19.1, left: 17.8 },
-  },
-};
+export { DEFAULT_SETTINGS };
 
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
 const keysFile = () => path.join(app.getPath("userData"), "api-keys.bin");
@@ -37,14 +18,7 @@ let cache: StoredSettings | null = null;
 async function readStored(): Promise<StoredSettings> {
   if (cache) return cache;
   try {
-    const raw = JSON.parse(await fs.readFile(settingsFile(), "utf8"));
-    raw.ai = raw.ai ?? {};
-    cache = {
-      ...DEFAULT_SETTINGS,
-      ...raw,
-      ai: { ...DEFAULT_SETTINGS.ai, ...raw.ai, models: { ...DEFAULT_SETTINGS.ai.models, ...(raw.ai.models ?? {}) } },
-      defaultPage: { ...DEFAULT_SETTINGS.defaultPage, ...(raw.defaultPage ?? {}) },
-    };
+    cache = mergeStored(JSON.parse(await fs.readFile(settingsFile(), "utf8")));
   } catch {
     cache = structuredClone(DEFAULT_SETTINGS);
   }

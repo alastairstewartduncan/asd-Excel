@@ -6,6 +6,9 @@ import type { AiRequest, OllamaPullProgress } from "../shared/types";
 import { providerById, type ModelInfo, type ProviderInfo } from "../shared/providers";
 import { getApiKey, getSettings } from "./settings";
 
+// The Android app runs this file in its web view, where the key stays on the phone.
+const IN_BROWSER = typeof window !== "undefined";
+
 // Claude models that accept server-side refusal fallbacks.
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-sonnet-5-5"]);
 
@@ -37,7 +40,7 @@ export async function streamAi(req: AiRequest, signal: AbortSignal, onText: (tex
 }
 
 async function streamClaude(req: AiRequest, apiKey: string, model: string, signal: AbortSignal, onText: (text: string) => void) {
-  const client = new Anthropic({ apiKey });
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: IN_BROWSER });
   const useFallback = FALLBACK_MODELS.has(model);
   const stream = client.beta.messages.stream(
     {
@@ -208,7 +211,7 @@ export async function listModels(providerId: string, opts: { url?: string; freeO
   if (p.needsKey && !key) throw new AiError(`Save a ${p.label} API key first, then load the models.`);
 
   if (p.kind === "anthropic") {
-    const client = new Anthropic({ apiKey: key! });
+    const client = new Anthropic({ apiKey: key!, dangerouslyAllowBrowser: IN_BROWSER });
     const out: ModelInfo[] = [];
     for await (const m of client.models.list({ limit: 100 })) out.push({ id: m.id, label: m.display_name || m.id });
     return out;

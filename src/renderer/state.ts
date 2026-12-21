@@ -1,12 +1,15 @@
 // Shared application state for the renderer.
-import type { AppSettings, SaveFormat } from "../shared/types";
+import type { AppSettings, BookFormat, SaveFormat } from "../shared/types";
 import type { Range, CellRef } from "./engine/address";
 import { Workbook } from "./engine/workbook";
 
 export interface CurrentFile {
   path: string | null;
   name: string;
-  format: SaveFormat;
+  /** The file's own format (some can be opened but not saved, like Numbers). */
+  format: SaveFormat | BookFormat;
+  /** The person chose to keep saving in a format that drops formatting, so don't ask again. */
+  keepFormat?: boolean;
 }
 
 export interface Selection {

@@ -1,0 +1,110 @@
+/* Phone layout for the Android app. Loaded after the shared styles; everything is scoped to body.mobile. */
+
+body.mobile { font-size: 13px; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body.mobile #app { height: 100%; }
+body.mobile kbd, body.mobile .popup-hint { display: none; }
+body.mobile input, body.mobile select, body.mobile textarea { font-size: 15px; }
+
+/* ----- top app bar ----- */
+.mobile-bar { height: 52px; gap: 0; padding: 0 2px; }
+.mobile-bar .qat-btn { min-width: 42px; height: 42px; border-radius: 21px; padding: 0 8px; }
+.mobile-bar .qat-btn.accent { background: rgba(255,255,255,.16); }
+.mobile-bar .qat-btn:active { background: rgba(255,255,255,.28); }
+.mobile-bar .title-text { flex: 1 1 auto; min-width: 0; max-width: none; margin-left: 2px; font-size: 15px; font-weight: 600; }
+.mobile-bar .flex { display: none; }
+
+/* ----- formula bar ----- */
+body.mobile .formula-bar { padding: 5px 6px; gap: 4px; align-items: center; }
+body.mobile .name-box { width: 68px; height: 34px; font-size: 13px; }
+body.mobile .fx-btn { width: 32px; height: 32px; font-size: 16px; }
+body.mobile .fx-btn.fx i { font-size: 17px; }
+body.mobile .formula-input { height: 34px; min-height: 34px; font-size: 15px; line-height: 22px; padding: 5px 8px; }
+
+/* ----- grid ----- */
+body.mobile .grid-scroll { touch-action: pan-x pan-y; scrollbar-width: none; }
+body.mobile .grid-scroll::-webkit-scrollbar { display: none; }
+.sel-handle {
+  position: absolute; left: 0; top: 0; z-index: 6; display: none;
+  width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+  background: #fff; border: 2.5px solid var(--brand); box-shadow: 0 1px 4px rgba(0,0,0,.3);
+  touch-action: none;
+}
+/* A bigger invisible target than the dot itself. */
+.sel-handle::before { content: ""; position: absolute; inset: -12px; }
+body.dark .sel-handle { background: #1e1e1e; border-color: #33c27f; }
+
+/* ----- sheet tabs and status ----- */
+body.mobile .sheet-tabs { height: 40px; padding: 0 2px; }
+body.mobile .sheet-tabs .st-icon { display: none; }
+body.mobile .sheet-list { overflow-x: auto; scrollbar-width: none; max-width: calc(100% - 46px); }
+body.mobile .sheet-list::-webkit-scrollbar { display: none; }
+body.mobile .sheet-tab { padding: 0 18px; font-size: 13.5px; }
+body.mobile .sheet-add { width: 40px; height: 36px; }
+body.mobile .statusbar { height: 26px; padding: 0 4px; }
+body.mobile .statusbar .st-icon, body.mobile .zoom-slider, body.mobile #st-mode, body.mobile #autosave-state { display: none; }
+body.mobile .st-stats { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+
+/* ----- ribbon at the bottom ----- */
+body.mobile .ribbon { border-bottom: 0; border-top: 1px solid var(--ribbon-border); }
+body.mobile .rb-tabs { height: 42px; align-items: stretch; overflow-x: auto; scrollbar-width: none; padding: 0 4px; }
+body.mobile .rb-tabs::-webkit-scrollbar { display: none; }
+body.mobile .rb-tab { height: 42px; padding: 0 14px; font-size: 14px; white-space: nowrap; border-radius: 0; }
+body.mobile .rb-tab.active::after { top: 0; bottom: auto; }
+body.mobile .rb-tab.file-tab, body.mobile .rb-collapse, body.mobile .rb-tabs > .flex { display: none; }
+body.mobile .rb-body { height: 112px; border-top: 1px solid var(--ribbon-border); }
+body.mobile .rb-panel { -webkit-overflow-scrolling: touch; padding: 4px 4px 0; }
+body.mobile .rb-row { height: 36px; gap: 2px; }
+body.mobile .rb-tiny { min-width: 34px; height: 34px; }
+body.mobile .rb-arrow { height: 34px; width: 18px; }
+body.mobile .rb-small { height: 29px; padding: 0 8px; }
+body.mobile .rb-big { height: 82px; min-width: 60px; }
+body.mobile .rb-split-big .rb-big { height: 58px; }
+body.mobile .rb-split-big .rb-arrow-big { height: 24px; }
+body.mobile .rb-input { height: 32px; }
+body.mobile .font-family { width: 128px; }
+body.mobile .font-size { width: 50px; }
+body.mobile .rb-group-name { font-size: 10.5px; }
+body.mobile .rb:hover:not(:disabled) { background: transparent; }
+body.mobile .rb:active:not(:disabled) { background: var(--hover); }
+body.mobile .combo-item { padding: 10px 14px; font-size: 14px; }
+
+/* ----- menus and dialogs ----- */
+body.mobile .popup { max-height: calc(100% - 16px); max-width: calc(100vw - 16px); }
+body.mobile .popup-item { min-height: 42px; padding: 8px 12px; font-size: 14px; }
+body.mobile .popup.context { min-width: 230px; }
+body.mobile .dlg { max-width: calc(100vw - 16px); max-height: calc(100% - 24px); }
+body.mobile .dlg-body { overflow: auto; }
+body.mobile .dlg-buttons .btn { min-height: 38px; padding: 0 16px; font-size: 14px; }
+body.mobile .grid2 { grid-template-columns: 1fr; }
+body.mobile .fmt-number { grid-template-columns: 1fr; }
+body.mobile .palette-overlay { padding-top: 8px; }
+body.mobile .palette { max-width: calc(100vw - 16px); }
+body.mobile .palette-item { padding: 11px 12px; font-size: 14px; }
+body.mobile .toast { bottom: 170px; max-width: 90vw; font-size: 13.5px; }
+body.mobile.ribbon-collapsed .toast { bottom: 110px; }
+body.mobile .update-bar { left: 8px; right: 8px; bottom: 80px; }
+
+/* ----- AI assistant fills the screen ----- */
+body.mobile .side-pane { position: fixed; inset: 0; width: auto; z-index: 60; border: 0; }
+body.mobile .pane-head { height: 52px; font-size: 16px; }
+body.mobile .pane-head .icon-btn { width: 40px; height: 40px; }
+body.mobile .chip { padding: 8px 12px; font-size: 13.5px; }
+body.mobile .ai-output { max-height: none; font-size: 14px; }
+
+/* ----- File menu ----- */
+body.mobile.show-backstage .backstage { flex-direction: column; }
+body.mobile .bs-nav { width: auto; flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: none; padding: 4px; flex: none; }
+body.mobile .bs-nav::-webkit-scrollbar { display: none; }
+body.mobile .bs-brand, body.mobile .bs-sep, body.mobile .bs-nav > .flex { display: none; }
+body.mobile .bs-back { margin: 0 2px; flex: none; }
+body.mobile .bs-item { padding: 10px 12px; white-space: nowrap; flex: none; border-radius: 6px; font-size: 14px; }
+body.mobile .bs-content { padding: 16px; }
+body.mobile .bs-content h1 { font-size: 22px; margin: 4px 0 12px; }
+body.mobile .tpl-grid { gap: 12px; }
+body.mobile .tpl-card { width: calc(50% - 6px); }
+body.mobile .tpl-thumb.xl { width: 100%; }
+body.mobile .print-side { width: auto; }
+body.mobile .print-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+body.mobile .print-actions .btn { min-height: 42px; font-size: 14px; }
+body.mobile:not(.editing) .fx-btn:not(.fx) { display: none; }
+body.mobile .chart-box { touch-action: none; }
