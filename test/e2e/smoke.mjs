@@ -264,6 +264,13 @@ await win.locator(".overlay button", { hasText: "Find it" }).click();
 check("Goal Seek changes the input", (await val("A10")) === 50, String(await val("A10")));
 // Workbook Check.
 await win.evaluate(() => { const { S } = window.asd; S.wb.transact("t", () => { S.wb.setContent(S.wb.sheet, 1, 2, "120"); S.wb.setContent(S.wb.sheet, 2, 0, "South "); S.wb.setContent(S.wb.sheet, 12, 0, null, "1/0"); }); });
+await win.click(".rb-tab[data-tab=insert]");
+await win.screenshot({ path: path.join(out, "ribbon-insert.png"), clip: { x: 0, y: 0, width: 1500, height: 170 } });
+await win.click(".rb-tab[data-tab=data]");
+await win.screenshot({ path: path.join(out, "ribbon-data.png"), clip: { x: 0, y: 0, width: 1500, height: 170 } });
+await win.click(".rb-tab[data-tab=formulas]");
+await win.screenshot({ path: path.join(out, "ribbon-formulas.png"), clip: { x: 0, y: 0, width: 1500, height: 170 } });
+await win.click(".rb-tab[data-tab=home]");
 await cmd("data.check");
 await win.waitForSelector("#check-pane.open .check-group");
 await win.waitForTimeout(200);

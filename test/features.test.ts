@@ -4,6 +4,7 @@ import { Workbook } from "../src/renderer/engine/workbook";
 import { Matrix, type Value } from "../src/renderer/engine/values";
 import { pivotFormula, pivotProblem, readPivot, sourceText, type PivotDef } from "../src/renderer/features/pivotformula";
 import { goalSeek, solve } from "../src/renderer/features/goalseek";
+import { readXlsx, writeXlsx } from "../src/renderer/io/xlsx";
 import { pairUp } from "../src/renderer/features/sparklines";
 import { checkWorkbook, fixFindings } from "../src/renderer/features/check";
 
@@ -60,6 +61,16 @@ describe("pivot tables", () => {
     wb.transact("add", () => ["West", "Tea", 100, 1].forEach((v, c) => wb.setContent(sh, 5, c, v)));
     expect(table(wb, pivotFormula({ ...base, source: src })).at(-1)).toEqual(["Total", 170]);
     expect(sourceText(wb, sh, { r1: 0, c1: 0, r2: 3, c2: 3 })).toBe("Data!$A$1:$D$4");
+  });
+  it("is still a live pivot table after saving and opening", async () => {
+    const wb = sales();
+    const p: PivotDef = { ...base, source: "TRIMRANGE(Data!$A:$D)", across: 2, sort: "largest", filter: { field: 4, value: 3 } };
+    wb.transact("pivot", () => wb.setContent(wb.addSheet("Pivot"), 2, 0, null, pivotFormula(p)));
+    const back = await readXlsx((await writeXlsx(wb)).slice().buffer as ArrayBuffer, { font: "Calibri", size: 11 });
+    const sh = back.sheetByName("Pivot")!;
+    expect(readPivot(back.getCell(sh, 2, 0)!.f!)).toEqual(p);
+    expect(back.value(sh, 3, 1)).toBe(30);
+    expect(back.lost).toEqual([]);
   });
   it("says when a layout can't be made", () => {
     expect(pivotProblem({ ...base, across: 2, values: [{ field: 3, fn: "SUM" }, { field: 4, fn: "MAX" }] })).toMatch(/same/);

@@ -1,7 +1,7 @@
 {
   "name": "asd-excel",
   "productName": "A.S.D Excel",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A spreadsheet app for Windows and Android phones with Excel (.xlsx) and CSV support, formulas, charts, templates, printing and an AI data assistant.",
   "author": "Alastair Duncan",
   "license": "UNLICENSED",

@@ -4,6 +4,7 @@ import { formatValue } from "../engine/format";
 import { isErr, Matrix } from "../engine/values";
 import { uid, type Sheet } from "../engine/workbook";
 import { PIVOT_FNS, pivotFormula, pivotProblem, readPivot, sourceText, type PivotDef } from "../features/pivotformula";
+import { scrollToTop } from "../grid/grid";
 import { currentRegion } from "../grid/select";
 import * as ops from "../ops";
 import { S, curRange } from "../state";
@@ -53,6 +54,7 @@ export function openPivot() {
     let name = "Pivot", n = 2;
     while (S.wb.sheetByName(name)) name = `Pivot ${n++}`;
     const sh = S.wb.addSheet(name, S.wb.sheets.indexOf(src) + 1);
+    sh.rowHeights.set(0, 26);
     sh.colWidths.set(0, 150);
     for (let c = 1; c < 12; c++) sh.colWidths.set(c, 100);
     S.wb.setContent(sh, 2, 0, null, pivotFormula(start));
@@ -64,6 +66,7 @@ export function openPivot() {
     target = { sheetId: sh.id, row: 2, col: 0 };
   });
   S.sel = { active: { row: 2, col: 0 }, ranges: [{ r1: 2, c1: 0, r2: 2, c2: 0 }] };
+  scrollToTop();
   showPane("pivot");
 }
 
@@ -80,7 +83,7 @@ function dress(sh: Sheet, row: number, col: number, p: PivotDef) {
   );
 }
 
-/** A first guess: group by the text column with the fewest different values and add up the last number column. */
+/** A first guess: group by the first text column whose values repeat, and add up the last number column. */
 function suggest(sh: Sheet, r: Range): PivotDef {
   const cols = Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => {
     const seen = new Set<unknown>();
@@ -92,10 +95,10 @@ function suggest(sh: Sheet, r: Range): PivotDef {
       seen.add(v);
       if (typeof v === "number") nums++;
     }
-    return { field: i + 1, number: n > 0 && nums / n > 0.8, kinds: seen.size };
+    return { field: i + 1, number: n > 0 && nums / n > 0.8, kinds: seen.size, n };
   });
   const groups = cols.filter((c) => !c.number && c.kinds > 0).sort((a, b) => a.kinds - b.kinds);
-  const pick = groups.find((c) => c.kinds > 1) ?? groups[0] ?? cols[0];
+  const pick = cols.find((c) => !c.number && c.kinds > 1 && c.kinds < c.n) ?? groups.find((c) => c.kinds > 1) ?? groups[0] ?? cols[0];
   const val = [...cols].reverse().find((c) => c.number && c !== pick);
   return { source: sourceText(S.wb, sh, r), rows: [pick.field], values: [val ? { field: val.field, fn: "SUM" } : { field: pick.field, fn: "COUNTA" }], totals: true, sort: "label" };
 }

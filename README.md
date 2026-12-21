@@ -2,7 +2,7 @@
 
 # A.S.D Excel
 
-A spreadsheet for Windows and Android phones with a familiar ribbon layout, Microsoft Excel (.xlsx) and CSV support, 180+ formulas, charts, filters, conditional formatting, templates, printing and a built-in AI data assistant. It's the companion to [A.S.D Wordprocessing](https://github.com/alastairstewartduncan/asdwordprocessing) and shares its look, settings and AI providers.
+A spreadsheet for Windows and Android phones with a familiar ribbon layout, Microsoft Excel (.xlsx) and CSV support, 300+ functions, live pivot tables, charts, filters, conditional formatting, templates, printing and a built-in AI data assistant. It's the companion to [A.S.D Wordprocessing](https://github.com/alastairstewartduncan/asdwordprocessing) and shares its look, settings and AI providers.
 
 ## Features
 
@@ -16,19 +16,26 @@ A spreadsheet for Windows and Android phones with a familiar ribbon layout, Micr
 - Multiple sheets: add, rename, duplicate, colour, drag to reorder, cross-sheet formulas (`=Sheet2!B4`).
 - Undo and redo for everything (Ctrl+Z / Ctrl+Y).
 
-**Formulas** — maths, statistics, logic, text, dates and times, lookups (XLOOKUP, VLOOKUP, INDEX/MATCH, FILTER, SORT, UNIQUE…), information and finance (PMT, NPV, IRR…), with dynamic arrays, defined names and the Excel error values. Insert Function (Shift+F3) lists them all with help.
+**Formulas** — maths, statistics, logic, text, dates and times, lookups (XLOOKUP, VLOOKUP, INDEX/MATCH, FILTER, SORT, UNIQUE…), information and finance (PMT, NPV, IRR…), engineering, with defined names and the Excel error values. Results that fill several cells spill, as in Microsoft 365, and LET, LAMBDA, MAP, REDUCE, GROUPBY, PIVOTBY, TEXTSPLIT, VSTACK, REGEXEXTRACT and the rest of the newer functions are there. Insert Function (Shift+F3) lists them all with help.
 
-**Formatting** — fonts from your PC, sizes, bold/italic/underline/strike, font and fill colours, borders, alignment, wrap, indent, number formats (currency in £ by default, accounting, dates in UK format, percentages, fractions, custom codes), Format Cells (Ctrl+1), Format Painter, cell styles, Format as Table and conditional formatting (highlight rules, top/bottom, data bars, colour scales).
+**Formatting** — fonts from your PC, sizes, bold/italic/underline/strike, font and fill colours, borders, alignment, wrap, indent, number formats (currency in £ by default, accounting, dates in UK format, percentages, fractions, custom codes), Format Cells (Ctrl+1), Format Painter, cell styles, Format as Table and conditional formatting (highlight rules, top/bottom, data bars, colour scales, icon sets and your own formulas).
 
-**Data** — sort (with several levels), AutoFilter drop-downs with search, remove duplicates, text to columns, find & replace (with wildcards, across the workbook), Go To Special, notes and links.
+**Data** — sort (with several levels), AutoFilter drop-downs with search, remove duplicates, text to columns, find & replace (with wildcards, across the workbook), Go To Special, notes and links. Data Validation gives cells a drop-down list (Alt+Down, with search for long lists) or limits what can be typed.
 
-**Charts** — column, bar, line, area, pie, doughnut and scatter charts from your data. Move, resize and edit them; they're saved in the workbook, printed and exported to PDF.
+**Pivot tables** — Insert ▸ PivotTable makes a summary on a new sheet and opens a pane to choose the rows, columns, values, filter and order. The table is a formula, so it's always up to date: there's no Refresh button to forget.
+
+**Workbook Check** — finds errors, formulas that break the pattern of their neighbours, numbers typed over formulas, totals that miss a row, numbers stored as text and stray spaces, and fixes most of them with one click.
+
+**Goal Seek** — finds the input that makes a formula give the result you want.
+
+**Charts** — column, bar, line, area, pie, doughnut and scatter charts from your data. Move, resize and edit them; they're saved as real Excel charts, printed and exported to PDF, and charts made in Excel open here too. Sparklines draw a tiny line, column or win/loss chart inside a cell.
 
 **Files**
 - Open: Excel workbooks (.xlsx, .xlsm), Excel templates (.xltx, which open as a new copy), Excel 97-2003 (.xls), Excel binary (.xlsb), OpenDocument (.ods, .fods), Apple Numbers, XML Spreadsheet 2003, SYLK, DIF, dBASE, CSV and tab-separated text. Drag a file onto the window to open it.
 - Save and export: Excel (.xlsx) by default, plus Excel template (.xltx), OpenDocument (.ods, .fods), Excel 97-2003 (.xls), Excel binary (.xlsb), CSV, tab-separated text, web page (.html) and PDF. Save As has a file type list with Excel first.
 - Only Excel (.xlsx and .xltx) keeps everything. OpenDocument keeps values and formulas; .xls and .xlsb keep values, with formulas saved as their results; fonts, colours, borders, charts and notes aren't kept in any of them. Saving a file that's in one of these formats offers to save an Excel copy instead. The other formats use [SheetJS](https://sheetjs.com), loaded only when needed.
-- Excel files keep values, formulas, styles, number formats, merges, column widths, row heights, frozen panes, conditional formatting, filters, notes, links, defined names, page setup and tab colours.
+- Excel files keep values, formulas, styles, number formats, merges, column widths, row heights, frozen panes, conditional formatting, data validation, charts, sparklines, filters, notes, links, defined names, hidden sheets, page setup and tab colours.
+- When a workbook holds something the app can't keep (macros or pictures, say), it tells you what, turns AutoSave off for that file and offers to save a copy instead of changing the original.
 - Print with page size, orientation, margins, print area, fit to page width, gridlines, headings, headers and footers, and a live preview.
 
 **AI assistant** (Ctrl+Shift+A)
@@ -123,8 +130,9 @@ Project layout:
 
 ## Known limitations
 
-- Old `.xls` files (Excel 97–2003) need saving as `.xlsx` in Excel first.
-- Pivot tables, macros (VBA), data validation drop-downs and sparklines aren't supported yet. Workbooks that contain them still open, but those parts are not kept when saved.
-- Charts made in Excel aren't read in; charts made in A.S.D Excel are saved in the workbook and come back when you open it here.
+- Macros (VBA), pictures, shapes, slicers, links to other workbooks, data connections, sheet protection and row/column groups aren't kept. The app lists them and asks before saving over a file that has them.
+- Pivot tables made in Excel open as their figures. Excel tables open as ordinary ranges, and formulas that use them still work.
+- Charts that combine two kinds open as one kind, and kinds the app doesn't draw (such as maps, treemaps and waterfalls) aren't kept.
+- Pivot tables made here need a version of Excel with GROUPBY and PIVOTBY (Microsoft 365) to recalculate; older versions show the saved figures.
 
 Excel is a trademark of Microsoft Corporation. This project is not affiliated with Microsoft.
